@@ -9,11 +9,12 @@
 | 仓库路径 | 本地 `~/Library/Rime` 路径 | 说明 |
 |---|---|---|
 | `default.custom.yaml` | `default.custom.yaml` | 全局补丁：仅启用 `rime_ice`、每页 5 候选、禁用左右 Shift 切英文、`,` / `.` 翻页 |
-| `rime_ice.custom.yaml` | `rime_ice.custom.yaml` | 方案补丁：取消纯英文模式切换、挂载万象语言模型、`;` 英文前缀及自定义 Lua 挂载 |
+| `rime_ice.custom.yaml` | `rime_ice.custom.yaml` | 方案补丁：取消纯英文模式切换、挂载万象语言模型、`;` 英文前缀（不拦截数字选词）及自定义 Lua 挂载 |
 | `squirrel.custom.yaml` | `squirrel.custom.yaml` | 前端补丁：原生 macOS 横排毛玻璃外观及终端/浏览器/Telegram 排版兼容 |
 | `lua/smart_punct.lua` | `lua/smart_punct.lua` | 前文语境智能 `.`/`。` 与 `/`/`、`，支持 AI 斜杠命令实时直通 |
-| `lua/en_prefix_fallback.lua` | `lua/en_prefix_fallback.lua` | `;` 英文前缀词库外生词兜底 |
-| `lua/en_prefix_autocap.lua` | `lua/en_prefix_autocap.lua` | `;` 英文前缀自动大小写补齐 |
+| `lua/en_prefix_fallback.lua` | `lua/en_prefix_fallback.lua` | `;` 英文前缀词库外生词兜底、自动记忆至 `en_user_private.txt` 与 `;`/`abc` 双模式实时前缀补全 |
+| `lua/en_prefix_autocap.lua` | `lua/en_prefix_autocap.lua` | `;` 英文前缀自动大小写补齐与 `abc` 混输模式生词补全排序协调 |
+| `lua/semicolon_hint_filter.lua` | `lua/semicolon_hint_filter.lua` | 为单按 `;` 产出的全角（`；`）/半角（`;`）候选项添加 `全角` / `半角` 提示注释 |
 | `lua/my_phrases_filter.lua` | `lua/my_phrases_filter.lua` | 读取本地 `my_phrases_private.txt` 实现个人快捷短语精确置顶 |
 | `lua/contacts_translator.lua` | `lua/contacts_translator.lua` | 读取本地 `contacts_private.tsv` 实现联系人姓名输入与 `dh` 查电话 |
 | `scripts/rime-update.sh` | `rime_update_private.sh` | 一键拉取 `rime-ice`、可选更新万象模型（`--gram`）与通讯录（`--contacts`）、编译并重载 |
@@ -80,9 +81,10 @@ alias rime-sync-contacts="$HOME/Library/Rime/sync_contacts_private.swift"
 
 - **通讯录姓名与电话**：执行 `rime-sync-contacts`（首次需在「系统设置 → 隐私与安全性 → 通讯录」授权终端），自动生成 `~/Library/Rime/contacts_private.tsv`（权限 `0600`）。
 - **个人快捷短语**：按需在本地创建 `~/Library/Rime/my_phrases_private.txt`（每行 `短语<Tab>编码<Tab>权重`），并设置 `chmod 600 ~/Library/Rime/my_phrases_private.txt`，随后执行 `rime-update` 或重新部署。
+- **个人英文生词本**：首次通过 `;生词` 上屏词库外英文词时会自动创建 `~/Library/Rime/en_user_private.txt`（权限 `0600`，每行一个生词，支持实时读写）；如需删除误记生词，直接删掉对应行保存即可实时生效，无需重新部署。
 
 ## 隐私与安全约束
 
-- **零入库红线**：`contacts_private.tsv`、`my_phrases_private.txt`、`*private*`、`*.gram`、`*.userdb/`、`build/`、`sync/`、`installation.yaml`、`user.yaml`、`.DS_Store` 均已被 `.gitignore` 屏蔽且不在同步白名单中。
+- **零入库红线**：`contacts_private.tsv`、`my_phrases_private.txt`、`en_user_private.txt`、`*private*`、`*.gram`、`*.userdb/`、`build/`、`sync/`、`installation.yaml`、`user.yaml`、`.DS_Store` 均已被 `.gitignore` 屏蔽且不在同步白名单中。
 - **推送前自检**：运行 `./scripts/sync.sh check` 可核对仓库全部文件均在白名单内，并扫描硬编码用户路径、密钥、手机号与邮箱。
-- **恢复安全**：`./scripts/sync.sh restore` 仅写入 10 个白名单文件并维护 `.git/info/exclude`，绝不覆盖或删除本地隐私文件、用户词库与上游跟踪文件。
+- **恢复安全**：`./scripts/sync.sh restore` 仅写入全部白名单文件并维护 `.git/info/exclude`，绝不覆盖或删除本地隐私文件、用户词库与上游跟踪文件。
