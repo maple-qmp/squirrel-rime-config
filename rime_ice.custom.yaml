@@ -1,0 +1,56 @@
+# 雾凇拼音（rime_ice）自定义补丁
+# encoding: utf-8
+
+patch:
+  # 取消纯英文输入模式切换项（隐藏方案选单中的「中 / Ａ」并强制重置为 0），仅保留中英混输模式
+  switches:
+    - name: ascii_mode
+      reset: 0
+    - name: ascii_punct
+      states: [ ¥, $ ]
+    - name: traditionalization
+      states: [ 简, 繁 ]
+    - name: emoji
+      states: [ 💀, 😄 ]
+      reset: 1
+    - name: full_shape
+      states: [ 半角, 全角 ]
+    - name: search_single_char
+      states: [ 正常, 单字 ]
+      abbrev: [ 词, 单 ]
+
+  # 挂载万象中文语言模型（wanxiang-lts-zh-hans.gram），提升长句整句与上下文消歧准确率
+  grammar:
+    language: wanxiang-lts-zh-hans
+    collocation_max_length: 5
+    collocation_min_length: 2
+  "translator/contextual_suggestions": true
+  "translator/max_homophones": 7
+  "translator/max_homographs": 7
+
+  # 半角标点自定义（继承 default.yaml 全部半角标点，仅覆写 ";"）：
+  # - 分号 ";"：单按后按空格输出中文分号 "；"（按 2 输出半角 ";"）；直接接字母/数字进入纯净英文预测模式
+  # - 斜杠 "/"：交由 smart_punct 根据前文语境一键直出（中文后出 "、"，其他语境直出 "/"；空行/空格/分隔符后出 "/" 时自动进入 AI 命令直通）
+  "punctuator/half_shape":
+    __include: default:/punctuator/half_shape
+    ";": [ "；", ";" ]
+  "recognizer/patterns/en_lookup": "^;[A-Za-z0-9_.-]+$"
+  # 智能句号（"." / "。"）+ 智能斜杠（"/" / "、"）+ AI 斜杠命令实时直通（位于 ascii_composer 之后、recognizer/speller 之前）
+  "engine/processors/@after 1": lua_processor@*smart_punct
+  "engine/segmentors/@after 3": affix_segmentor@en_lookup
+  "engine/translators/+":
+    - table_translator@en_lookup
+    - lua_translator@*en_prefix_fallback
+    - lua_translator@*contacts_translator
+  "engine/filters/@before last": lua_filter@*en_prefix_autocap
+  "engine/filters/@before 0": lua_filter@*my_phrases_filter
+  en_lookup:
+    tag: en_lookup
+    dictionary: melt_eng
+    enable_completion: true
+    enable_sentence: false
+    enable_user_dict: false
+    prefix: ";"
+    tips: " 〔英文〕"
+    comment_format:
+      - xform/.*//

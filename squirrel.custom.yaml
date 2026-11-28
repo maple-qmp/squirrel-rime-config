@@ -1,0 +1,35 @@
+# Squirrel（鼠须管）前端自定义补丁（不修改雾凇原文件，方便日后 git pull 更新）
+# encoding: utf-8
+
+patch:
+  # 仿原生 macOS 横排外观（自动跟随系统浅色 / 深色模式）
+  "style/color_scheme": native
+  "style/color_scheme_dark": native
+  "style/candidate_list_layout": linear       # 横排候选栏
+  "style/text_orientation": horizontal        # 横向文字排列
+  "style/inline_preedit": true                # 行内嵌入拼音编码
+  "style/translucency": true                  # 毛玻璃半透明效果
+  "style/show_paging": true                   # 显示原生风格翻页小箭头
+  "style/corner_radius": 8                    # 候选框外圆角
+  "style/hilited_corner_radius": 6            # 选中候选项高亮圆角
+  "style/border_height": 2
+  "style/border_width": 4
+  "style/candidate_format": "[label] [candidate] [comment]"
+  "style/font_face": ""                       # 留空以使用 macOS 系统字体，并保持彩色 Emoji 正常显示
+  "style/font_point": 16
+  "style/label_font_point": 13
+  "style/comment_font_point": 13
+
+  # 已取消所有分应用默认英文（ascii_mode）规则，所有应用统一使用中英混输模式。
+  # 仅保留鼠须管官方排版兼容修复（不改变中英输入模式）：
+  app_options:
+    com.apple.Terminal:
+      no_inline: true
+    dev.warp.Warp-Stable:
+      no_inline: true
+    com.googlecode.iterm2:
+      no_inline: true
+    com.google.Chrome:
+      inline: true
+    ru.keepcoder.Telegram:
+      inline: true

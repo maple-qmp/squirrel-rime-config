@@ -1,0 +1,36 @@
+# 隐私与个人数据文件（严格禁止提交）
+*private*
+*.tsv
+*.csv
+*.pem
+*.key
+.env
+.env.*
+
+# 大型语言模型与词库二进制产物
+*.gram
+*.gram.tmp
+*.bin
+*.db
+*.table.bin
+*.prism.bin
+*.reverse.bin
+
+# Rime 运行态、用户词库与构建产物
+build/
+sync/
+*.userdb/
+*.userdb.txt
+installation.yaml
+user.yaml
+squirrel.yaml
+default.yaml
+rime_ice.schema.yaml
+
+# 系统与编辑器杂项
+.DS_Store
+._*
+*.swp
+*.tmp
+.idea/
+.vscode/
