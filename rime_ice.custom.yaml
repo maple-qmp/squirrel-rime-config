@@ -37,6 +37,8 @@ patch:
   "recognizer/patterns/en_lookup": "^;[A-Za-z0-9_.-]+$"
   # 智能句号（"." / "。"）+ 智能斜杠（"/" / "、"）+ AI 斜杠命令实时直通（位于 ascii_composer 之后、recognizer/speller 之前）
   "engine/processors/@after 1": lua_processor@*smart_punct
+  # 分号英文模式（en_lookup）下回车直接上屏当前高亮候选项（位于 express_editor 之前）
+  "engine/processors/@before last": lua_processor@*en_lookup_return
   "engine/segmentors/@after 3": affix_segmentor@en_lookup
   "engine/translators/+":
     - table_translator@en_lookup
