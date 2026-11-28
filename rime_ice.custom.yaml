@@ -29,12 +29,12 @@ patch:
   "translator/max_homographs": 7
 
   # 半角标点自定义（继承 default.yaml 全部半角标点，仅覆写 ";"）：
-  # - 分号 ";"：单按后显示全角（；）/半角（;）提示，可直接按 1/空格 或 2 选词；直接接字母进入纯净英文预测模式并自动记忆生词
+  # - 分号 ";"：单按后显示全角（；）/半角（;）提示；直接接字母/数字进入纯净英文预测模式并自动记忆生词
   # - 斜杠 "/"：交由 smart_punct 根据前文语境一键直出（中文后出 "、"，其他语境直出 "/"；空行/空格/分隔符后出 "/" 时自动进入 AI 命令直通）
   "punctuator/half_shape":
     __include: default:/punctuator/half_shape
     ";": [ "；", ";" ]
-  "recognizer/patterns/en_lookup": "^;[A-Za-z][A-Za-z_.-]*$"
+  "recognizer/patterns/en_lookup": "^;[A-Za-z0-9_.-]+$"
   # 智能句号（"." / "。"）+ 智能斜杠（"/" / "、"）+ AI 斜杠命令实时直通（位于 ascii_composer 之后、recognizer/speller 之前）
   "engine/processors/@after 1": lua_processor@*smart_punct
   "engine/segmentors/@after 3": affix_segmentor@en_lookup

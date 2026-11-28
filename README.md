@@ -9,7 +9,7 @@
 | 仓库路径 | 本地 `~/Library/Rime` 路径 | 说明 |
 |---|---|---|
 | `default.custom.yaml` | `default.custom.yaml` | 全局补丁：仅启用 `rime_ice`、每页 5 候选、禁用左右 Shift 切英文、`,` / `.` 翻页 |
-| `rime_ice.custom.yaml` | `rime_ice.custom.yaml` | 方案补丁：取消纯英文模式切换、挂载万象语言模型、`;` 英文前缀（不拦截数字选词）及自定义 Lua 挂载 |
+| `rime_ice.custom.yaml` | `rime_ice.custom.yaml` | 方案补丁：取消纯英文模式切换、挂载万象语言模型、`;` 英文前缀及自定义 Lua 挂载 |
 | `squirrel.custom.yaml` | `squirrel.custom.yaml` | 前端补丁：原生 macOS 横排毛玻璃外观及终端/浏览器/Telegram 排版兼容 |
 | `lua/smart_punct.lua` | `lua/smart_punct.lua` | 前文语境智能 `.`/`。` 与 `/`/`、`，支持 AI 斜杠命令实时直通 |
 | `lua/en_prefix_fallback.lua` | `lua/en_prefix_fallback.lua` | `;` 英文前缀词库外生词兜底、自动记忆至 `en_user_private.txt` 与 `;`/`abc` 双模式实时前缀补全 |
