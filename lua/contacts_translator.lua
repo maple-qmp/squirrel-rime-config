@@ -77,7 +77,7 @@ function M.func(input, seg, env)
                 table.insert(exact_full, item)
             elseif item.initials == q then
                 table.insert(exact_init, item)
-            elseif item.full:sub(1, #q) == q then
+            elseif #q >= 2 and item.full:sub(1, #q) == q then
                 table.insert(prefix_full, item)
             elseif #q >= 2 and item.initials:sub(1, #q) == q then
                 table.insert(prefix_init, item)

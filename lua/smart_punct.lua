@@ -94,6 +94,7 @@ local SPECIAL_SLASH_TAGS = {
     "unicode",
     "number",
     "gregorian_to_lunar",
+    "underscore",
 }
 
 local function utf8_char_len(text, i, n)
@@ -502,13 +503,16 @@ function M.func(key, env)
         local kc = key.keycode
         if is_slash_cmd_continue_keycode(kc) then
             env.slash_cmd_len = env.slash_cmd_len + 1
-            if key.modifier ~= 0 then
-                append_utf8_chars(env.recent_chars, string.char(kc), MAX_CHARS)
-            end
+            -- 直通键不会进入 commit_history，需手动入栈，保证与退格对称
+            append_utf8_chars(env.recent_chars, string.char(kc), MAX_CHARS)
             return kRejected
         end
         env.slash_cmd_mode = false
         env.slash_cmd_len = 0
+        -- 空格结束命令：空格同样直通到应用，记入前文以保持语境（如 "/plan /review" 连续命令）
+        if repr == "space" then
+            append_utf8_chars(env.recent_chars, " ", MAX_CHARS)
+        end
     end
 
     if repr == "BackSpace" and not key:shift() then
@@ -569,6 +573,8 @@ function M.func(key, env)
         if is_slash_cmd_boundary(last_ch) then
             env.slash_cmd_mode = true
             env.slash_cmd_len = 1
+            -- 直通的 "/" 需入栈，退格时对称弹出
+            append_utf8_chars(env.recent_chars, "/", MAX_CHARS)
         end
         return kRejected
     end

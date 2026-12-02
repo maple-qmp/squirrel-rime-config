@@ -10,9 +10,9 @@ patch:
       states: [ ¥, $ ]
     - name: traditionalization
       states: [ 简, 繁 ]
+    # 不设置 reset，交由 default.yaml 的 switcher/save_options 持久化记忆开关状态
     - name: emoji
       states: [ 💀, 😄 ]
-      reset: 1
     - name: full_shape
       states: [ 半角, 全角 ]
     - name: search_single_char
@@ -29,12 +29,12 @@ patch:
   "translator/max_homographs": 7
 
   # 半角标点自定义（继承 default.yaml 全部半角标点，仅覆写 ";"）：
-  # - 分号 ";"：单按后显示全角（；）/半角（;）提示；直接接字母/数字进入纯净英文预测模式并自动记忆生词
+  # - 分号 ";"：单按后按 1/2 直接选全角（；）/半角（;）上屏；接字母（首字符必为字母，后续允许字母/数字/_/. /-，如 ;gpt4、;next.js、;my-app）进入纯净英文预测模式并自动记忆生词
   # - 斜杠 "/"：交由 smart_punct 根据前文语境一键直出（中文后出 "、"，其他语境直出 "/"；空行/空格/分隔符后出 "/" 时自动进入 AI 命令直通）
   "punctuator/half_shape":
     __include: default:/punctuator/half_shape
     ";": [ "；", ";" ]
-  "recognizer/patterns/en_lookup": "^;[A-Za-z0-9_.-]+$"
+  "recognizer/patterns/en_lookup": "^;[A-Za-z][A-Za-z0-9_.-]*$"
   # 智能句号（"." / "。"）+ 智能斜杠（"/" / "、"）+ AI 斜杠命令实时直通（位于 ascii_composer 之后、recognizer/speller 之前）
   "engine/processors/@after 1": lua_processor@*smart_punct
   # 分号英文模式（en_lookup）下回车直接上屏当前高亮候选项（位于 express_editor 之前）
