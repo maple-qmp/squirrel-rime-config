@@ -48,6 +48,8 @@ patch:
   "recognizer/patterns/en_lookup": "^;[A-Za-z][A-Za-z0-9_.-]*$"
   # 智能句号（"." / "。"）+ 智能斜杠（"/" / "、"）+ AI 斜杠命令实时直通（位于 ascii_composer 之后、recognizer/speller 之前）
   "engine/processors/@after 1": lua_processor@*smart_punct
+  # 方案 2A：Alt+Return 按需本地 AI 整句纠偏（位于 smart_punct 之后、recognizer 之前；仅在 abc 中文组词态触发）
+  "engine/processors/@after 2": lua_processor@*ai_fix_processor
   # 分号英文模式（en_lookup）下回车直接上屏当前高亮候选项（位于 express_editor 之前）
   "engine/processors/@before last": lua_processor@*en_lookup_return
   "engine/segmentors/@after 3": affix_segmentor@en_lookup
@@ -58,7 +60,16 @@ patch:
   "engine/filters/@before last": lua_filter@*en_prefix_autocap
   # 单按分号 ";" 候选项全角 / 半角区分提示
   "engine/filters/@next": lua_filter@*semicolon_hint_filter
+  # 方案 2A：按需本地 AI 纠偏候选项置顶（位于 uniquifier 之后，保证 ✦AI 首候稳定生效）
+  "engine/filters/@after last": lua_filter@*ai_fix_filter
   "engine/filters/@before 0": lua_filter@*my_phrases_filter
+  ai_fix:
+    trigger_key: Alt+Return
+    endpoint: http://127.0.0.1:18088/v1/completions
+    model: nexime-qwen3-0.6b-pinyin-v2-mlx
+    connect_timeout: 0.15
+    max_time: 0.5
+    max_tokens: 32
   en_lookup:
     tag: en_lookup
     dictionary: melt_eng

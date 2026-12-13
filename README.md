@@ -18,6 +18,8 @@
 | `lua/en_prefix_autocap.lua` | `lua/en_prefix_autocap.lua` | `;` 英文前缀自动大小写补齐与 `abc` 混输模式生词补全排序协调 |
 | `lua/semicolon_hint_filter.lua` | `lua/semicolon_hint_filter.lua` | 为单按 `;` 产出的全角（`；`）/半角（`;`）候选项添加 `全角` / `半角` 提示注释 |
 | `lua/en_lookup_return.lua` | `lua/en_lookup_return.lua` | `;` 英文模式下按回车直接上屏当前高亮候选项（不回退为原始 `;xxx` 编码） |
+| `lua/ai_fix_processor.lua` | `lua/ai_fix_processor.lua` | 按需本地 AI 纠偏处理器：`Alt+Return` 调用本机 `omlx` + `NexIME v2`（`<= 500 ms` 静默降级） |
+| `lua/ai_fix_filter.lua` | `lua/ai_fix_filter.lua` | 按需本地 AI 纠偏滤镜：命中缓存时将 AI 结果置顶第 1 候选项（标记 `✦AI`）并去重 |
 | `lua/my_phrases_filter.lua` | `lua/my_phrases_filter.lua` | 读取本地 `my_phrases_private.txt` 实现个人快捷短语精确置顶 |
 | `lua/contacts_translator.lua` | `lua/contacts_translator.lua` | 读取本地 `contacts_private.tsv` 实现联系人姓名输入与 `dh` 查电话 |
 | `scripts/rime-update.sh` | `rime_update_private.sh` | 一键拉取 `rime-ice`、可选更新万象模型（`--gram`）与通讯录（`--contacts`）、编译并重载 |
@@ -85,6 +87,24 @@ alias rime-sync-contacts="$HOME/Library/Rime/sync_contacts_private.swift"
 - **通讯录姓名与电话**：执行 `rime-sync-contacts`（首次需在「系统设置 → 隐私与安全性 → 通讯录」授权终端），自动生成 `~/Library/Rime/contacts_private.tsv`（权限 `0600`）。
 - **个人快捷短语**：按需在本地创建 `~/Library/Rime/my_phrases_private.txt`（每行 `短语<Tab>编码<Tab>权重`），并设置 `chmod 600 ~/Library/Rime/my_phrases_private.txt`，随后执行 `rime-update` 或重新部署。
 - **个人英文生词本**：首次通过 `;生词` 上屏词库外英文词时会自动创建 `~/Library/Rime/en_user_private.txt`（权限 `0600`，每行一个生词，支持实时读写）；如需删除误记生词，直接删掉对应行保存即可实时生效，无需重新部署。
+
+### 6. 按需本地 AI 纠偏（`omlx` + `NexIME v2`）
+
+- **触发方式**：中文全拼输入过程中（`abc` 态），按下 `Alt+Return` 调用本机回环地址 `127.0.0.1:18088` 的 `omlx`（`nexime-qwen3-0.6b-pinyin-v2-mlx`），将 AI 重排结果置顶为第 1 候选（带 `✦AI` 标记）。日常普通打字零触发、零延迟；`;` 英文模式与 `dh` 查电话模式自动跳过。
+- **故障静默降级**：当 `omlx` 服务未启动、鉴权失败或响应超过 `500 ms` 时，自动静默保留原候选，不卡顿或中断输入。
+- **启停本地服务**：
+  ```bash
+  brew services start jundot/omlx/omlx
+  brew services stop jundot/omlx/omlx
+  ```
+- **本地鉴权配置（不入库）**：组件按顺序读取 `~/Library/Rime/ai_fix_private.json`（`0600`）、环境变量 `RIME_AI_FIX_API_KEY` 或 `~/.omlx/settings.json`。如需独立配置，可在本地创建 `~/Library/Rime/ai_fix_private.json` 并执行 `chmod 600 ~/Library/Rime/ai_fix_private.json`：
+  ```json
+  {
+    "endpoint": "http://127.0.0.1:18088/v1/completions",
+    "model": "nexime-qwen3-0.6b-pinyin-v2-mlx",
+    "api_key": "<YOUR_OMLX_API_KEY>"
+  }
+  ```
 
 ## 隐私与安全约束
 
