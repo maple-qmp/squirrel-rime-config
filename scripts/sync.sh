@@ -13,6 +13,8 @@ SQUIRREL_BIN="/Library/Input Methods/Squirrel.app/Contents/MacOS/Squirrel"
 WHITELIST=(
   "default.custom.yaml|default.custom.yaml|0644"
   "rime_ice.custom.yaml|rime_ice.custom.yaml|0644"
+  "rime_ice_local.dict.yaml|rime_ice_local.dict.yaml|0644"
+  "custom_fix.dict.yaml|custom_fix.dict.yaml|0644"
   "squirrel.custom.yaml|squirrel.custom.yaml|0644"
   "lua/smart_punct.lua|lua/smart_punct.lua|0644"
   "lua/en_prefix_fallback.lua|lua/en_prefix_fallback.lua|0644"
@@ -36,6 +38,8 @@ REPO_META_FILES=(
 RIME_GIT_EXCLUDES=(
   "*.gram"
   "*.gram.tmp"
+  "rime_ice_local.dict.yaml"
+  "custom_fix.dict.yaml"
   "lua/en_prefix_fallback.lua"
   "lua/en_prefix_autocap.lua"
   "lua/contacts_translator.lua"

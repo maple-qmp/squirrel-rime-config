@@ -19,14 +19,25 @@ patch:
       states: [ 正常, 单字 ]
       abbrev: [ 词, 单 ]
 
-  # 挂载万象中文语言模型（wanxiang-lts-zh-hans.gram），提升长句整句与上下文消歧准确率
+  # 挂载万象中文语言模型（wanxiang-lts-zh-hans.gram），参数对齐上游 others/recipes/grammar.recipe.yaml
   grammar:
     language: wanxiang-lts-zh-hans
-    collocation_max_length: 5
+    collocation_max_length: 6
     collocation_min_length: 2
-  "translator/contextual_suggestions": true
-  "translator/max_homophones": 7
-  "translator/max_homographs": 7
+    collocation_penalty: -14
+    non_collocation_penalty: -6
+    weak_collocation_penalty: -100
+    rear_penalty: -18
+  "translator/contextual_suggestions": false
+  "translator/max_homophones": 8
+  # 零侵入挂载本地扩展入口词典，并显式固定 user_dict 为 rime_ice 以保留既有个人词频库
+  "translator/dictionary": rime_ice_local
+  "translator/user_dict": rime_ice
+  # 同步将部件拆字反查词典指向 rime_ice_local，确保纯新环境（仅生成 rime_ice_local.reverse.bin）下 uU 反查注音正常
+  "radical_reverse_lookup/dictionary": rime_ice_local
+  # 屏蔽 base.dict.yaml 中的噪声词条「有检查」（实测仅去除误触词条，不影响「有没有检查」「这里有检查站」等整句组句）
+  "translator/dictionary_exclude":
+    - 有检查
 
   # 半角标点自定义（继承 default.yaml 全部半角标点，仅覆写 ";"）：
   # - 分号 ";"：单按后按 1/2 直接选全角（；）/半角（;）上屏；接字母（首字符必为字母，后续允许字母/数字/_/. /-，如 ;gpt4、;next.js、;my-app）进入纯净英文预测模式并自动记忆生词

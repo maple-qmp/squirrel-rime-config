@@ -1,0 +1,18 @@
+# Rime dictionary
+# encoding: utf-8
+# 雾凇拼音本地扩展入口词典：零侵入前置挂载 custom_fix，再导入上游 rime_ice 全量词库
+# （librime 仅展开入口词典的直接 import_tables，故在此显式列出 cn_dicts/* 与 rime_ice）
+
+---
+name: rime_ice_local
+version: "2026-12-14"
+sort: by_weight
+import_tables:
+  - custom_fix
+  - cn_dicts/8105
+  - cn_dicts/base
+  - cn_dicts/ext
+  - cn_dicts/tencent
+  - cn_dicts/others
+  - rime_ice
+...

@@ -1,0 +1,40 @@
+# Rime dictionary
+# encoding: utf-8
+# 通用高频易混词纠偏词典（非隐私），对照 amzxyz/rime-wanxiang Base v18.4.0 与 rime-ice 词库差异补齐
+# import_tables 中置于 cn_dicts/* 与 rime_ice 之前，对缺失或倒挂词条进行适度权重校准，不修改上游 rime-ice 词库文件
+
+---
+name: custom_fix
+version: "2026-12-14"
+sort: by_weight
+...
+
+# --- 又 / 有（补齐 rime-ice 缺失或偏弱的高频「又+动词」搭配，参考 wanxiang Base） ---
+又检查	you jian cha	120000
+又忘记	you wang ji	30000
+又忘记了	you wang ji le	30000
+又看到	you kan dao	25000
+又熬夜	you ao ye	10000
+又包括	you bao kuo	20000
+又错了	you cuo le	15000
+又改了	you gai le	15000
+
+# --- 在 / 再（参考 wanxiang Base：在哪里 35360 > 在那里 21606，校准 rime-ice 倒挂权重） ---
+在哪里	zai na li	320000
+
+# --- 的 / 地 / 得（参考 wanxiang Base，温和校准高频动副结构「*地」与「开心地笑」权重） ---
+开心地	kai xin de	120000
+开心地笑	kai xin de xiao	10000
+认真地	ren zhen de	65000
+
+# --- 做 / 作（补齐 rime-ice 缺失、wanxiang Base 偏好「作出*」的常用书面搭配，保留「做出调整」等原状） ---
+作出贡献	zuo chu gong xian	50000
+作出决定	zuo chu jue ding	85000
+作出判断	zuo chu pan duan	20000
+作出反应	zuo chu fan ying	20000
+作出评价	zuo chu ping jia	12000
+作出努力	zuo chu nu li	8000
+作出指示	zuo chu zhi shi	2500
+作出处罚	zuo chu chu fa	2000
+作出答复	zuo chu da fu	2000
+作出说明	zuo chu shuo ming	2000
