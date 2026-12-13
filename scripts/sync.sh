@@ -23,6 +23,8 @@ WHITELIST=(
   "lua/contacts_translator.lua|lua/contacts_translator.lua|0644"
   "lua/semicolon_hint_filter.lua|lua/semicolon_hint_filter.lua|0644"
   "lua/en_lookup_return.lua|lua/en_lookup_return.lua|0644"
+  "lua/ai_fix_processor.lua|lua/ai_fix_processor.lua|0644"
+  "lua/ai_fix_filter.lua|lua/ai_fix_filter.lua|0644"
   "scripts/rime-update.sh|rime_update_private.sh|0755"
   "scripts/sync-contacts.swift|sync_contacts_private.swift|0700"
 )
@@ -47,6 +49,8 @@ RIME_GIT_EXCLUDES=(
   "lua/smart_punct.lua"
   "lua/semicolon_hint_filter.lua"
   "lua/en_lookup_return.lua"
+  "lua/ai_fix_processor.lua"
+  "lua/ai_fix_filter.lua"
 )
 
 usage() {
