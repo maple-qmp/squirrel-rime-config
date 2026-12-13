@@ -10,7 +10,7 @@ sort: by_weight
 ...
 
 # --- 又 / 有（补齐 rime-ice 缺失或偏弱的高频「又+动词」搭配，参考 wanxiang Base） ---
-又检查	you jian cha	120000
+又检查	you jian cha	20000
 又忘记	you wang ji	30000
 又忘记了	you wang ji le	30000
 又看到	you kan dao	25000
@@ -22,8 +22,8 @@ sort: by_weight
 # --- 在 / 再（参考 wanxiang Base：在哪里 35360 > 在那里 21606，校准 rime-ice 倒挂权重） ---
 在哪里	zai na li	320000
 
-# --- 的 / 地 / 得（参考 wanxiang Base，温和校准高频动副结构「*地」与「开心地笑」权重） ---
-开心地	kai xin de	120000
+# --- 的 / 地 / 得（参考 wanxiang Base，温和校准「开心地」权重并低于 base 中「开心的 72910」，避免误伤独立输入） ---
+开心地	kai xin de	60000
 开心地笑	kai xin de xiao	10000
 认真地	ren zhen de	65000
 
