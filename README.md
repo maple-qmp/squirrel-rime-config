@@ -19,7 +19,7 @@
 | `lua/semicolon_hint_filter.lua` | `lua/semicolon_hint_filter.lua` | 为单按 `;` 产出的全角（`；`）/半角（`;`）候选项添加 `全角` / `半角` 提示注释 |
 | `lua/en_lookup_return.lua` | `lua/en_lookup_return.lua` | `;` 英文模式下按回车直接上屏当前高亮候选项（不回退为原始 `;xxx` 编码） |
 | `lua/ai_fix_processor.lua` | `lua/ai_fix_processor.lua` | 按需本地 AI 纠偏处理器：`Alt+Return` 调用本机 `omlx` + `NexIME v2`（`<= 500 ms` 静默降级） |
-| `lua/ai_fix_filter.lua` | `lua/ai_fix_filter.lua` | 按需本地 AI 纠偏滤镜：命中缓存时将 AI 结果置顶第 1 候选项（标记 `✦AI`）并去重 |
+| `lua/ai_fix_filter.lua` | `lua/ai_fix_filter.lua` | 按需本地 AI 纠偏滤镜：仅在当前组词触发命中时将 AI 结果置顶第 1 候选项（标记 `✦AI`）、保留 preedit 并去重 |
 | `lua/my_phrases_filter.lua` | `lua/my_phrases_filter.lua` | 读取本地 `my_phrases_private.txt` 实现个人快捷短语精确置顶 |
 | `lua/contacts_translator.lua` | `lua/contacts_translator.lua` | 读取本地 `contacts_private.tsv` 实现联系人姓名输入与 `dh` 查电话 |
 | `scripts/rime-update.sh` | `rime_update_private.sh` | 一键拉取 `rime-ice`、可选更新万象模型（`--gram`）与通讯录（`--contacts`）、编译并重载 |
@@ -97,7 +97,7 @@ alias rime-sync-contacts="$HOME/Library/Rime/sync_contacts_private.swift"
   brew services start jundot/omlx/omlx
   brew services stop jundot/omlx/omlx
   ```
-- **本地鉴权配置（不入库）**：组件按顺序读取 `~/Library/Rime/ai_fix_private.json`（`0600`）、环境变量 `RIME_AI_FIX_API_KEY` 或 `~/.omlx/settings.json`。如需独立配置，可在本地创建 `~/Library/Rime/ai_fix_private.json` 并执行 `chmod 600 ~/Library/Rime/ai_fix_private.json`：
+- **本地鉴权配置（不入库）**：配置优先级为 `~/Library/Rime/ai_fix_private.json`（`0600`）> 环境变量 `RIME_AI_FIX_*` > `rime_ice.custom.yaml`（`ai_fix` 非敏感配置）> `~/.omlx/settings.json`。如需独立配置，可在本地创建 `~/Library/Rime/ai_fix_private.json` 并执行 `chmod 600 ~/Library/Rime/ai_fix_private.json`：
   ```json
   {
     "endpoint": "http://127.0.0.1:18088/v1/completions",
