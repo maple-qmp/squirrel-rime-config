@@ -1911,9 +1911,14 @@ local function handle_polish(env, cfg, context, comp, seg, input_str, cand, pref
     local raw_preedit = (type(source_preedit) == "string" and #trim(source_preedit) > 0)
         and source_preedit
         or resolve_preedit_for_request(context, seg, cand, input_str, false)
-    local pinyin_clue = sanitize_pinyin_clue(raw_preedit)
+    local pinyin_clue = sanitize_pinyin_clue(source_preedit)
     if #pinyin_clue == 0 then
-        pinyin_clue = sanitize_pinyin_clue(input_str:sub(seg.start + 1, seg._end))
+        local py_start = (type(cand_start) == "number") and cand_start or seg.start
+        local py_end = (type(cand_end) == "number" and cand_end > py_start) and cand_end or seg._end
+        pinyin_clue = sanitize_pinyin_clue(input_str:sub(py_start + 1, py_end))
+    end
+    if #pinyin_clue == 0 then
+        pinyin_clue = sanitize_pinyin_clue(raw_preedit)
     end
 
     local now_ms = get_now_ms(env)
