@@ -100,15 +100,15 @@ alias rime-sync-contacts="$HOME/Library/Rime/sync_contacts_private.swift"
   brew services start jundot/omlx/omlx
   brew services stop jundot/omlx/omlx
   ```
-- **本地鉴权与润色配置（不入库）**：配置优先级为 `~/Library/Rime/ai_fix_private.json`（`0600`）> 环境变量 `RIME_AI_FIX_*` > `rime_ice.custom.yaml`（`ai_fix` 非敏感配置）> `~/.omlx/settings.json`。如需独立配置纠偏或润色模型，可在本地创建 `~/Library/Rime/ai_fix_private.json` 并执行 `chmod 600 ~/Library/Rime/ai_fix_private.json`：
+- **本地鉴权与润色配置（不入库）**：配置优先级为 `~/Library/Rime/ai_fix_private.json`（`0600`）> 环境变量 `RIME_AI_FIX_*` > `rime_ice.custom.yaml`（`ai_fix` 非敏感默认配置：纠偏默认指向 `http://127.0.0.1:18088/v1/completions` 的 `nexime-qwen3-0.6b-pinyin-v2-mlx`，润色默认指向 `http://127.0.0.1:8080/v1/chat/completions` 的 `qwenwork/deepseek-flash`）> `~/.omlx/settings.json`。API Key 仅保存在本机 `~/Library/Rime/ai_fix_private.json`，严禁写入仓库；如需填写密钥或覆盖默认端点/模型，可在本地创建 `~/Library/Rime/ai_fix_private.json` 并执行 `chmod 600 ~/Library/Rime/ai_fix_private.json`：
   ```json
   {
     "endpoint": "http://127.0.0.1:18088/v1/completions",
     "model": "nexime-qwen3-0.6b-pinyin-v2-mlx",
     "api_key": "<YOUR_OMLX_API_KEY>",
     "polish_enabled": true,
-    "polish_endpoint": "http://127.0.0.1:18088/v1/chat/completions",
-    "polish_model": "<YOUR_LOCAL_POLISH_MODEL>",
+    "polish_endpoint": "http://127.0.0.1:8080/v1/chat/completions",
+    "polish_model": "qwenwork/deepseek-flash",
     "polish_api_key": "<OPTIONAL_POLISH_API_KEY>",
     "polish_max_time": 3.0,
     "polish_max_tokens": 128,

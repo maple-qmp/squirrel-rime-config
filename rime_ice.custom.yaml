@@ -74,8 +74,8 @@ patch:
     double_tap_window_ms: 400
     polish_enabled: true
     polish_trigger_key: Alt+Return
-    polish_endpoint: http://127.0.0.1:18088/v1/chat/completions
-    polish_model: ""
+    polish_endpoint: http://127.0.0.1:8080/v1/chat/completions
+    polish_model: qwenwork/deepseek-flash
     polish_max_time: 3.0
     polish_max_tokens: 128
     polish_system_prompt: "请在不改变原意的前提下润色用户输入的中文，修正语病、错别字和不通顺之处，使其更自然流畅。仅直接输出润色后的中文文本，不要添加任何解释、引号、Markdown 或多余前后缀。"
