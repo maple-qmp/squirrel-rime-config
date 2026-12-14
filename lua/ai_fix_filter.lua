@@ -1,5 +1,5 @@
--- 方案 2A：按需本地 AI 整句纠偏与润色滤镜
--- 仅在当前未提交的同一次组词会话中通过 ai_fix_processor 触发并命中时，将纠偏/润色结果置顶第 1 位（标记 ✦AI / ✦润色）、保留 preedit 并去重。
+-- 方案 2A：按需本地 AI 整句纠偏与多风格润色滤镜
+-- 仅在当前未提交的同一次组词会话中通过 ai_fix_processor 触发并命中时，将纠偏/换候选/5 风格润色结果置顶（标记 ✦AI / ✦AI·换 / ✦纠错 / ✦精简 / ✦职场 / ✦委婉 / ✦英文）、保留 preedit 并去重。
 -- 未触发、输入变更或降级时零改动透传原候选。
 
 local ACTIVE_KEY = "__rime_ai_fix_active"
@@ -60,16 +60,55 @@ local function resolve_filter_preedit(active, cand, target_slice, c_start, c_end
     return fallback
 end
 
-local function build_ai_candidate(active, seg, c_start, c_end)
-    local cand_type = (type(active.cand_type) == "string" and #active.cand_type > 0)
-        and active.cand_type or "ai_fix"
-    local label = (type(active.label) == "string" and #active.label > 0)
-        and active.label or "✦AI"
+local function collect_valid_candidates(active)
+    local raw_list = {}
+    if type(active.candidates) == "table" and #active.candidates > 0 then
+        raw_list = active.candidates
+    elseif type(active.text) == "string" and #active.text > 0 then
+        raw_list = {
+            {
+                text = active.text,
+                label = active.label,
+                cand_type = active.cand_type,
+            },
+        }
+    end
+
+    local valid_items = {}
+    local seen_texts = {}
+    for _, item in ipairs(raw_list) do
+        if type(item) == "table" and type(item.text) == "string" and #item.text > 0 and not seen_texts[item.text] then
+            seen_texts[item.text] = true
+            valid_items[#valid_items + 1] = {
+                text = item.text,
+                label = (type(item.label) == "string" and #item.label > 0) and item.label
+                    or ((type(active.label) == "string" and #active.label > 0) and active.label or "✦AI"),
+                cand_type = (type(item.cand_type) == "string" and #item.cand_type > 0) and item.cand_type
+                    or ((type(active.cand_type) == "string" and #active.cand_type > 0) and active.cand_type or "ai_fix"),
+            }
+        end
+    end
+    return valid_items, seen_texts
+end
+
+local function build_ai_candidate(item, seg, c_start, c_end, active)
+    local cand_type = item.cand_type
+    local label = item.label
     local start_pos = (type(c_start) == "number") and c_start
         or ((type(active.cand_start) == "number") and active.cand_start or seg.start)
     local end_pos = (type(c_end) == "number" and c_end > start_pos) and c_end
         or ((type(active.cand_end) == "number" and active.cand_end > start_pos) and active.cand_end or seg._end)
-    return Candidate(cand_type, start_pos, end_pos, active.text, label)
+    return Candidate(cand_type, start_pos, end_pos, item.text, label)
+end
+
+local function yield_ai_candidates(valid_items, active, seg, c_start, c_end, preedit)
+    for _, item in ipairs(valid_items) do
+        local ai_cand = build_ai_candidate(item, seg, c_start, c_end, active)
+        if type(preedit) == "string" and #preedit > 0 then
+            ai_cand.preedit = preedit
+        end
+        yield(ai_cand)
+    end
 end
 
 local function ai_fix_filter(input, env)
@@ -104,8 +143,8 @@ local function ai_fix_filter(input, env)
         return
     end
 
-    local ai_text = active.text
-    if type(ai_text) ~= "string" or #ai_text == 0 then
+    local valid_items, seen_texts = collect_valid_candidates(active)
+    if #valid_items == 0 then
         _G[ACTIVE_KEY] = nil
         for cand in input:iter() do
             yield(cand)
@@ -122,24 +161,16 @@ local function ai_fix_filter(input, env)
         if not yielded_ai then
             yielded_ai = true
             local preedit = resolve_filter_preedit(active, cand, target_slice, c_start, c_end)
-            local ai_cand = build_ai_candidate(active, seg, c_start, c_end)
-            if type(preedit) == "string" and #preedit > 0 then
-                ai_cand.preedit = preedit
-            end
-            yield(ai_cand)
+            yield_ai_candidates(valid_items, active, seg, c_start, c_end, preedit)
         end
-        if cand.text ~= ai_text then
+        if not seen_texts[cand.text] then
             yield(cand)
         end
     end
 
     if not yielded_ai then
         local preedit = resolve_filter_preedit(active, nil, target_slice, c_start, c_end)
-        local ai_cand = build_ai_candidate(active, seg, c_start, c_end)
-        if type(preedit) == "string" and #preedit > 0 then
-            ai_cand.preedit = preedit
-        end
-        yield(ai_cand)
+        yield_ai_candidates(valid_items, active, seg, c_start, c_end, preedit)
     end
 end
 

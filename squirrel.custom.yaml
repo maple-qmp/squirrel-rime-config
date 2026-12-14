@@ -2,10 +2,10 @@
 # encoding: utf-8
 
 patch:
-  # 仿原生 macOS 横排外观（自动跟随系统浅色 / 深色模式）
+  # 仿原生 macOS 列式（竖排）外观（自动跟随系统浅色 / 深色模式）
   "style/color_scheme": native
   "style/color_scheme_dark": native
-  "style/candidate_list_layout": linear       # 横排候选栏
+  "style/candidate_list_layout": stacked      # 列式（竖排）候选栏
   "style/text_orientation": horizontal        # 横向文字排列
   "style/inline_preedit": true                # 行内嵌入拼音编码
   "style/translucency": true                  # 毛玻璃半透明效果
