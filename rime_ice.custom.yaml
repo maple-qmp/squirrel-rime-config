@@ -77,10 +77,12 @@ patch:
     polish_enabled: true
     polish_trigger_key: Alt+Return
     polish_endpoint: http://127.0.0.1:8080/v1/chat/completions
-    polish_model: qwenwork/deepseek-flash
-    # Phase 1 实测 16 条同音专项 P95 ~1.80 s、20 条通用基准 P95 ~2.22 s，保持 3.0 s 超时预算裕度充足
-    polish_max_time: 3.0
-    # 推理模型（如 qwenwork/deepseek-flash）的 reasoning_tokens 计入 max_tokens；Phase 0 实测 128 会导致 65% 空输出/截断，512 可达 20/20
+    # 实测 8080 上 qwenwork/deepseek-flash 强制开启思考且忽略关闭参数（P95 2.63~4.16 s，易触发 3.0 s 截断取消）；
+    # codebuddy/deepseek-v4.1-flash 为非思考模型（reasoning_tokens=0，P50 ~0.58 s / P95 ~1.09 s，零超时）
+    polish_model: codebuddy/deepseek-v4.1-flash
+    # 预留 5.0 s 超时预算（curl --max-time 4.95 s），充分覆盖网关抖动及切回推理模型的场景，避免客户端提前断连报 cancelled
+    polish_max_time: 5.0
+    # 推理模型（如 qwenwork/deepseek-flash）的 reasoning_tokens 计入 max_tokens；非思考模型会在 EOS 提前结束，保留 512 兼容切回推理模型
     polish_max_tokens: 512
     polish_temperature: 0
     # 仅当 polish_endpoint 与 endpoint 同源（host:port 一致）时才继承 api_key，避免将 omlx 密钥发往 8080 等跨端口服务
