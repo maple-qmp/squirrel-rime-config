@@ -66,8 +66,10 @@ patch:
   ai_fix:
     enabled: true
     endpoint: http://127.0.0.1:18088/v1/completions
-    model: nexime-qwen3-0.6b-pinyin-v2-mlx
+    model: nexime-qwen3-0.6b-M1-4scheme-5pct-q8_0-mlx
+    scheme: quanpin
     connect_timeout: 0.15
+    # Phase 0 实测 omlx + M1 P95 延迟 ~82 ms，0.5 s 超时预算裕度充足且守住 <=500 ms 降级 SLA
     max_time: 0.5
     max_tokens: 32
     control_hold_max_ms: 500
