@@ -60,7 +60,7 @@ patch:
   "engine/filters/@before last": lua_filter@*en_prefix_autocap
   # 单按分号 ";" 候选项全角 / 半角区分提示
   "engine/filters/@next": lua_filter@*semicolon_hint_filter
-  # 方案 2A：按需本地 AI 纠偏/换候选/5 风格润色候选项置顶（位于 uniquifier 之后，保证 ✦AI / ✦AI·换 / ✦纠错..✦英文 稳定生效）
+  # 方案 2A：按需本地 AI 纠偏/换候选/5 风格润色候选项置顶（位于 uniquifier 之后，保证 ✦AI / ✦AI·换 / ✦AI·无更多 / ✦纠错..✦英文 稳定生效）
   "engine/filters/@after last": lua_filter@*ai_fix_filter
   "engine/filters/@before 0": lua_filter@*my_phrases_filter
   ai_fix:
@@ -73,13 +73,13 @@ patch:
     max_time: 0.5
     max_tokens: 32
     control_hold_max_ms: 500
-    # 第 2+ 次单按 Control 升级调用本机 8080 换一个转换结果（REJECTED_CONVERSIONS_JSON 单轮黑名单）
+    # 第 2+ 次单按 Control 升级调用本机 8080 换一个转换结果（REJECTED_CONVERSIONS_JSON 单轮黑名单，语义通顺优先；无其他合理候选时返回 UNIMETYPE_NO_ALTERNATIVE 并提示 ✦AI·无更多）
     reconvert_enabled: true
     reconvert_endpoint: http://127.0.0.1:8080/v1/chat/completions
     reconvert_model: codebuddy/deepseek-v4.1-flash
     reconvert_max_time: 3.5
     reconvert_max_tokens: 256
-    reconvert_temperature: 0.2
+    reconvert_temperature: 0.1
     # 5 风格候选润色：Control+Return 为主，Option+Return（Alt+Return）备用
     polish_enabled: true
     polish_trigger_key: Control+Return
