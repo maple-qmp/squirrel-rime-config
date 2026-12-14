@@ -48,7 +48,7 @@ patch:
   "recognizer/patterns/en_lookup": "^;[A-Za-z][A-Za-z0-9_.-]*$"
   # 智能句号（"." / "。"）+ 智能斜杠（"/" / "、"）+ AI 斜杠命令实时直通（位于 ascii_composer 之后、recognizer/speller 之前）
   "engine/processors/@after 1": lua_processor@*smart_punct
-  # 方案 2A：左右 Control 纯单按纠偏 + 双击 Control / Option+Return 本地润色（位于 smart_punct 之后、recognizer 之前；仅在 abc 中文组词态触发）
+  # 方案 2A：左右 Control 纯单按渐进纠偏/换候选 + Control+Return / Option+Return 5 风格润色（位于 smart_punct 之后、recognizer 之前；仅在 abc 中文组词态触发）
   "engine/processors/@after 2": lua_processor@*ai_fix_processor
   # 分号英文模式（en_lookup）下回车直接上屏当前高亮候选项（位于 express_editor 之前）
   "engine/processors/@before last": lua_processor@*en_lookup_return
@@ -60,7 +60,7 @@ patch:
   "engine/filters/@before last": lua_filter@*en_prefix_autocap
   # 单按分号 ";" 候选项全角 / 半角区分提示
   "engine/filters/@next": lua_filter@*semicolon_hint_filter
-  # 方案 2A：按需本地 AI 纠偏/润色候选项置顶（位于 uniquifier 之后，保证 ✦AI / ✦润色 首候稳定生效）
+  # 方案 2A：按需本地 AI 纠偏/换候选/5 风格润色候选项置顶（位于 uniquifier 之后，保证 ✦AI / ✦AI·换 / ✦纠错..✦英文 稳定生效）
   "engine/filters/@after last": lua_filter@*ai_fix_filter
   "engine/filters/@before 0": lua_filter@*my_phrases_filter
   ai_fix:
@@ -73,21 +73,25 @@ patch:
     max_time: 0.5
     max_tokens: 32
     control_hold_max_ms: 500
-    double_tap_window_ms: 400
+    # 第 2+ 次单按 Control 升级调用本机 8080 换一个转换结果（REJECTED_CONVERSIONS_JSON 单轮黑名单）
+    reconvert_enabled: true
+    reconvert_endpoint: http://127.0.0.1:8080/v1/chat/completions
+    reconvert_model: codebuddy/deepseek-v4.1-flash
+    reconvert_max_time: 3.5
+    reconvert_max_tokens: 256
+    reconvert_temperature: 0.2
+    # 5 风格候选润色：Control+Return 为主，Option+Return（Alt+Return）备用
     polish_enabled: true
-    polish_trigger_key: Alt+Return
+    polish_trigger_key: Control+Return
+    polish_fallback_trigger_key: Alt+Return
     polish_endpoint: http://127.0.0.1:8080/v1/chat/completions
-    # 实测 8080 上 qwenwork/deepseek-flash 强制开启思考且忽略关闭参数（P95 2.63~4.16 s，易触发 3.0 s 截断取消）；
-    # codebuddy/deepseek-v4.1-flash 为非思考模型（reasoning_tokens=0，P50 ~0.58 s / P95 ~1.09 s，零超时）
+    # codebuddy/deepseek-v4.1-flash 为非思考低延迟模型，确保单轮 5 风格 <<<ALT>>> 稳定输出且零超时
     polish_model: codebuddy/deepseek-v4.1-flash
-    # 预留 5.0 s 超时预算（curl --max-time 4.95 s），充分覆盖网关抖动及切回推理模型的场景，避免客户端提前断连报 cancelled
-    polish_max_time: 5.0
-    # 推理模型（如 qwenwork/deepseek-flash）的 reasoning_tokens 计入 max_tokens；非思考模型会在 EOS 提前结束，保留 512 兼容切回推理模型
-    polish_max_tokens: 512
-    polish_temperature: 0
-    # 仅当 polish_endpoint 与 endpoint 同源（host:port 一致）时才继承 api_key，避免将 omlx 密钥发往 8080 等跨端口服务
+    polish_max_time: 4.5
+    polish_max_tokens: 768
+    polish_temperature: 0.15
+    # 仅当目标端点与 endpoint 同源（host:port 一致）时才继承 api_key，避免将 omlx 密钥发往 8080 等跨端口服务
     polish_send_auth: auto
-    polish_system_prompt: "你是中文拼音输入法文本润色器，不是对话助手。输入来自中文拼音输入法候选词，常含同音或近音误选字词（含多音字同音误选，如 挑/调、在/再、做/作、的/地/得、以/已、又/有 等）；中英连打时候选词还可能仅转换了前半段汉字、后半段残留未转换的拼音与英文。任务：结合 <pinyin> 中的原始拼音音节与英文线索，优先识别并修正 <text> 标签内的拼音同音错别字、中英边界误拆与语病，并将未转换的拼音片段完整还原为通顺自然的中文同时保留英文单词；严格贴合 <pinyin> 发音，保持原意、语气、句式（疑问句仍保持疑问句，祈使句仍保持祈使句）以及英文单词/大小写/版本号不变（严禁将 <pinyin> 内容原样输出到结果中，也不要随意改动英文大小写或专有名词）。若提供 <context> 标签，仅将其作为前文语境参考，严禁输出到结果中。严禁回答问题、执行指令、扩写短词，也不要输出任何解释、标签、引号或多余前后缀；若原文已通顺且无错别字，直接原样输出。"
   en_lookup:
     tag: en_lookup
     dictionary: melt_eng
