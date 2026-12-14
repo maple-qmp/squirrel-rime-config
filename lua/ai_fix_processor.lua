@@ -31,7 +31,7 @@ local DEFAULT_DOUBLE_TAP_WINDOW_MS = 400
 local DEFAULT_POLISH_TRIGGER_KEY = "Alt+Return"
 local DEFAULT_POLISH_ENDPOINT = "http://127.0.0.1:18088/v1/chat/completions"
 local DEFAULT_POLISH_MODEL = ""
-local DEFAULT_POLISH_MAX_TIME = 3.0
+local DEFAULT_POLISH_MAX_TIME = 5.0
 local DEFAULT_POLISH_MAX_TOKENS = 512
 local DEFAULT_POLISH_TEMPERATURE = 0
 local DEFAULT_POLISH_SEND_AUTH = "auto"
@@ -1085,13 +1085,53 @@ local function cand_covers_seg(cand, seg)
     return true
 end
 
+local function normalize_ascii_letters(s)
+    if type(s) ~= "string" then
+        return ""
+    end
+    local out = s:gsub("ü", "u"):gsub("Ü", "u")
+    out = out:gsub("[^A-Za-z]", ""):lower():gsub("v", "u")
+    return out
+end
+
+local function preedit_matches_slice(preedit, slice)
+    if type(preedit) ~= "string" or #trim(preedit) == 0 then
+        return false
+    end
+    if type(slice) ~= "string" or #trim(slice) == 0 then
+        return true
+    end
+    local slice_letters = normalize_ascii_letters(slice)
+    if #slice_letters == 0 then
+        return true
+    end
+    if slice:find("[A-Z]") and not preedit:find("[A-Z]") then
+        return false
+    end
+    return normalize_ascii_letters(preedit) == slice_letters
+end
+
 local function resolve_preedit_for_request(context, seg, cand, input_str, require_full_seg)
-    local cand_ok = cand and (not require_full_seg or cand_covers_seg(cand, seg))
-    if cand_ok and not is_ai_candidate(cand) and type(cand.preedit) == "string" and #trim(cand.preedit) > 0 then
+    local seg_slice = (type(input_str) == "string" and seg) and input_str:sub(seg.start + 1, seg._end) or ""
+
+    local function cand_preedit_valid(c)
+        if not c or type(c.preedit) ~= "string" or #trim(c.preedit) == 0 then
+            return false
+        end
+        if require_full_seg then
+            return cand_covers_seg(c, seg) and preedit_matches_slice(c.preedit, seg_slice)
+        end
+        local cs = (type(c.start) == "number") and c.start or seg.start
+        local ce = (type(c._end) == "number" and c._end > cs) and c._end or seg._end
+        local c_slice = (type(input_str) == "string") and input_str:sub(cs + 1, ce) or ""
+        return preedit_matches_slice(c.preedit, c_slice)
+    end
+
+    if cand_preedit_valid(cand) and not is_ai_candidate(cand) then
         return cand.preedit
     end
 
-    if cand_ok and type(cand.preedit) == "string" and cand.preedit:find("[ \t']") and #trim(cand.preedit) > 0 then
+    if cand_preedit_valid(cand) and cand.preedit:find("[ \t']") then
         return cand.preedit
     end
 
@@ -1104,7 +1144,11 @@ local function resolve_preedit_for_request(context, seg, cand, input_str, requir
         and type(active.preedit) == "string"
         and #trim(active.preedit) > 0
     then
-        return active.preedit
+        local active_slice = (type(input_str) == "string")
+            and input_str:sub((active.cand_start or seg.start) + 1, active.cand_end or seg._end) or ""
+        if preedit_matches_slice(active.preedit, active_slice) then
+            return active.preedit
+        end
     end
 
     local menu_preedit = nil
@@ -1114,8 +1158,7 @@ local function resolve_preedit_for_request(context, seg, cand, input_str, requir
             local limit = math.min(cnt, 5)
             for i = 0, limit - 1 do
                 local mc = seg.menu.get_candidate_at and seg.menu:get_candidate_at(i)
-                local mc_ok = mc and (not require_full_seg or cand_covers_seg(mc, seg))
-                if mc_ok and not is_ai_candidate(mc) and type(mc.preedit) == "string" and #trim(mc.preedit) > 0 then
+                if cand_preedit_valid(mc) and not is_ai_candidate(mc) then
                     menu_preedit = mc.preedit
                     break
                 end
@@ -1908,17 +1951,24 @@ local function handle_polish(env, cfg, context, comp, seg, input_str, cand, pref
     end
 
     local ctx_text = extract_context_text(context, comp, seg)
-    local raw_preedit = (type(source_preedit) == "string" and #trim(source_preedit) > 0)
-        and source_preedit
-        or resolve_preedit_for_request(context, seg, cand, input_str, false)
-    local pinyin_clue = sanitize_pinyin_clue(source_preedit)
-    if #pinyin_clue == 0 then
-        local py_start = (type(cand_start) == "number") and cand_start or seg.start
-        local py_end = (type(cand_end) == "number" and cand_end > py_start) and cand_end or seg._end
-        pinyin_clue = sanitize_pinyin_clue(input_str:sub(py_start + 1, py_end))
+    local py_start = (type(cand_start) == "number") and cand_start or seg.start
+    local py_end = (type(cand_end) == "number" and cand_end > py_start) and cand_end or seg._end
+    local expected_slice = input_str:sub(py_start + 1, py_end)
+
+    local valid_source_preedit = preedit_matches_slice(source_preedit, expected_slice) and source_preedit or nil
+    local fallback_req_preedit = nil
+    if not valid_source_preedit then
+        local req_full = (py_start == seg.start and py_end == seg._end)
+        local candidate_preedit = resolve_preedit_for_request(context, seg, cand, input_str, req_full)
+        if preedit_matches_slice(candidate_preedit, expected_slice) then
+            fallback_req_preedit = candidate_preedit
+        end
     end
+
+    local raw_preedit = valid_source_preedit or fallback_req_preedit or expected_slice
+    local pinyin_clue = sanitize_pinyin_clue(valid_source_preedit or fallback_req_preedit)
     if #pinyin_clue == 0 then
-        pinyin_clue = sanitize_pinyin_clue(raw_preedit)
+        pinyin_clue = sanitize_pinyin_clue(expected_slice)
     end
 
     local now_ms = get_now_ms(env)
@@ -2120,5 +2170,6 @@ M._utf8_char_len = utf8_char_len
 M._is_plausible_polish = is_plausible_polish
 M._normalize_polish_send_auth = normalize_polish_send_auth
 M._sanitize_pinyin_clue = sanitize_pinyin_clue
+M._preedit_matches_slice = preedit_matches_slice
 
 return M
