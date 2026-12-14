@@ -240,22 +240,26 @@ local function extract_endpoint_origin(url)
     if type(url) ~= "string" then
         return nil
     end
-    local scheme, host, port = url:match("^([Hh][Tt][Tt][Pp][Ss]?)://(%[[^%]]+%]):(%d+)$")
+    local u = trim(url)
+    if #u == 0 then
+        return nil
+    end
+    local scheme, host, port = u:match("^([Hh][Tt][Tt][Pp][Ss]?)://(%[[^%]]+%]):(%d+)$")
     if not scheme then
-        scheme, host, port = url:match("^([Hh][Tt][Tt][Pp][Ss]?)://(%[[^%]]+%]):(%d+)[/%?#]")
+        scheme, host, port = u:match("^([Hh][Tt][Tt][Pp][Ss]?)://(%[[^%]]+%]):(%d+)[/%?#]")
     end
     if not scheme then
-        scheme, host, port = url:match("^([Hh][Tt][Tt][Pp][Ss]?)://([^/:%?#]+):(%d+)$")
+        scheme, host, port = u:match("^([Hh][Tt][Tt][Pp][Ss]?)://([^/:%?#]+):(%d+)$")
     end
     if not scheme then
-        scheme, host, port = url:match("^([Hh][Tt][Tt][Pp][Ss]?)://([^/:%?#]+):(%d+)[/%?#]")
+        scheme, host, port = u:match("^([Hh][Tt][Tt][Pp][Ss]?)://([^/:%?#]+):(%d+)[/%?#]")
     end
     if scheme and host and port then
         return scheme:lower() .. "://" .. host:lower() .. ":" .. port
     end
-    scheme, host = url:match("^([Hh][Tt][Tt][Pp][Ss]?)://(%[[^%]]+%])[/%?#]?")
+    scheme, host = u:match("^([Hh][Tt][Tt][Pp][Ss]?)://(%[[^%]]+%])[/%?#]?")
     if not scheme then
-        scheme, host = url:match("^([Hh][Tt][Tt][Pp][Ss]?)://([^/:%?#]+)[/%?#]?")
+        scheme, host = u:match("^([Hh][Tt][Tt][Pp][Ss]?)://([^/:%?#]+)[/%?#]?")
     end
     if scheme and host then
         local sl = scheme:lower()
@@ -1248,9 +1252,11 @@ local function strip_think_and_special_tags(s)
     s = s:gsub("<[Tt][Hh][Ii][Nn][Kk]>.*$", "")
     s = s:gsub("^.*</[Tt][Hh][Ii][Nn][Kk]>", "")
     s = s:gsub("<[Cc][Oo][Nn][Tt][Ee][Xx][Tt]>.-</[Cc][Oo][Nn][Tt][Ee][Xx][Tt]>", "")
-    s = s:gsub("</?[Cc][Oo][Nn][Tt][Ee][Xx][Tt]>", "")
+    s = s:gsub("<[Cc][Oo][Nn][Tt][Ee][Xx][Tt]>.*$", "")
+    s = s:gsub("^.*</[Cc][Oo][Nn][Tt][Ee][Xx][Tt]>", "")
     s = s:gsub("<[Pp][Ii][Nn][Yy][Ii][Nn]>.-</[Pp][Ii][Nn][Yy][Ii][Nn]>", "")
-    s = s:gsub("</?[Pp][Ii][Nn][Yy][Ii][Nn]>", "")
+    s = s:gsub("<[Pp][Ii][Nn][Yy][Ii][Nn]>.*$", "")
+    s = s:gsub("^.*</[Pp][Ii][Nn][Yy][Ii][Nn]>", "")
     s = s:gsub("<|[^|]*|>", "")
     s = s:gsub("<[Pp][Yy]:[^>]*>", "")
     return s
@@ -1309,19 +1315,93 @@ local function strip_leading_delims(s)
     return cur
 end
 
-local function strip_polish_prefixes(s)
+local NOTE_LINE_LABELS = {
+    "修改说明", "润色说明", "说明", "解释", "备注", "提示", "注",
+    "PS", "ps", "Ps", "Note", "note", "NOTE",
+}
+
+local NOTE_META_KEYWORDS = {
+    "修正", "润色", "修改", "优化", "语病", "错别字", "错字",
+    "同音", "原句", "保持", "无需", "说明", "改写", "注", "调整", "标点",
+    "添加", "删除", "去掉", "补充", "保留", "改为", "改用", "替换",
+    "问号", "句号", "逗号", "分号", "通顺", "流畅", "更自然",
+}
+
+local function is_explanatory_note_line(line)
+    local t = trim(line)
+    if #t == 0 then
+        return true
+    end
+    for _, lbl in ipairs(NOTE_LINE_LABELS) do
+        if match_prefix_colon(t, lbl) ~= nil then
+            return true
+        end
+    end
+    local paren_inner = t:match("^（(.*)）$") or t:match("^%((.*)%)$")
+    if paren_inner then
+        for _, kw in ipairs(NOTE_META_KEYWORDS) do
+            if paren_inner:find(kw, 1, true) then
+                return true
+            end
+        end
+    end
+    if t:sub(1, 3) == "---" or t:sub(1, 2) == "- " or t:sub(1, 2) == "* " or t:sub(1, 4) == "• " then
+        return true
+    end
+    local digits = t:match("^(%d+)")
+    if digits then
+        local after = t:sub(#digits + 1)
+        if after:sub(1, 1) == "." or after:sub(1, 3) == "、" then
+            return true
+        end
+    end
+    return false
+end
+
+local function strip_trailing_note_lines(s)
+    local lines = {}
+    for line in (s .. "\n"):gmatch("([^\r\n]*)\r?\n") do
+        local t = trim(line)
+        if #t > 0 then
+            lines[#lines + 1] = t
+        end
+    end
+    while #lines >= 2 and is_explanatory_note_line(lines[#lines]) do
+        table.remove(lines)
+    end
+    return table.concat(lines, "\n")
+end
+
+local function source_has_prefix_label(src_trim, label)
+    if #src_trim == 0 then
+        return false
+    end
+    return match_prefix_colon(src_trim, label) ~= nil
+end
+
+local function source_has_lead_prefix(src_trim, lead, label)
+    if #src_trim == 0 or src_trim:sub(1, #lead) ~= lead then
+        return false
+    end
+    local after_src_lead = strip_leading_delims(src_trim:sub(#lead + 1))
+    return match_prefix_colon(after_src_lead, label) ~= nil
+end
+
+local function strip_polish_prefixes(s, source_text)
     local cur = trim(s)
+    local src_trim = (type(source_text) == "string") and trim(source_text) or ""
     for _ = 1, 3 do
         local stripped = nil
         for _, label in ipairs(POLISH_LABEL_PREFIXES) do
-            stripped = match_prefix_colon(cur, label)
-            if stripped then
+            local candidate = match_prefix_colon(cur, label)
+            if candidate and not source_has_prefix_label(src_trim, label) then
+                stripped = candidate
                 break
             end
         end
         if not stripped then
             local bare_ok = match_prefix_colon(cur, "好的")
-            if bare_ok then
+            if bare_ok and not source_has_prefix_label(src_trim, "好的") then
                 stripped = bare_ok
             end
         end
@@ -1330,8 +1410,12 @@ local function strip_polish_prefixes(s)
                 if cur:sub(1, #lead) == lead then
                     local after_lead = strip_leading_delims(cur:sub(#lead + 1))
                     for _, label in ipairs(POLISH_LABEL_PREFIXES) do
-                        stripped = match_prefix_colon(after_lead, label)
-                        if stripped then
+                        local candidate = match_prefix_colon(after_lead, label)
+                        if candidate
+                            and not source_has_lead_prefix(src_trim, lead, label)
+                            and not source_has_prefix_label(src_trim, label)
+                        then
+                            stripped = candidate
                             break
                         end
                     end
@@ -1361,7 +1445,14 @@ local function is_plausible_polish(source_text, polished)
     if out_len == 0 then
         return false
     end
-    local max_len = math.max(math.floor(src_len * 1.8) + 8, src_len + 10)
+    local max_len
+    if src_len <= 4 then
+        max_len = src_len + 4
+    elseif src_len <= 8 then
+        max_len = math.floor(src_len * 1.5) + 4
+    else
+        max_len = math.max(math.floor(src_len * 1.8) + 8, src_len + 10)
+    end
     if out_len > max_len then
         return false
     end
@@ -1378,13 +1469,20 @@ local function sanitize_polish(text, source_text)
     local s = strip_think_and_special_tags(text)
     s = strip_polish_code_fence(s)
     s = strip_text_tags(s)
-    s = strip_polish_prefixes(s)
+    s = strip_polish_prefixes(s, source_text)
+    s = strip_trailing_note_lines(s)
     s = s:gsub("[\r\n]+", "")
     s = trim(s)
-    s = strip_balanced_wrappers(s, OUTER_QUOTE_PAIRS)
-    s = strip_balanced_wrappers(s, OUTER_INLINE_WRAPPERS)
-    s = strip_balanced_wrappers(s, OUTER_QUOTE_PAIRS)
-    s = strip_text_tags(s)
+    for _ = 1, 3 do
+        local prev = s
+        s = strip_balanced_wrappers(s, OUTER_QUOTE_PAIRS)
+        s = strip_balanced_wrappers(s, OUTER_INLINE_WRAPPERS)
+        s = strip_text_tags(s)
+        s = strip_polish_prefixes(s, source_text)
+        if s == prev then
+            break
+        end
+    end
     if #s == 0 then
         return nil
     end
@@ -1742,6 +1840,17 @@ local function get_polish_cache_key(cfg, source_text, ctx_text, pinyin_text)
     }, "\0")
 end
 
+local function polish_cache_remove_order(order, key)
+    if type(order) ~= "table" then
+        return
+    end
+    for i = #order, 1, -1 do
+        if order[i] == key then
+            table.remove(order, i)
+        end
+    end
+end
+
 local function polish_cache_get(env, key, now_ms)
     local cache = env and env._polish_cache
     if type(cache) ~= "table" then
@@ -1753,6 +1862,7 @@ local function polish_cache_get(env, key, now_ms)
     end
     if (now_ms - entry.ts_ms) > POLISH_CACHE_TTL_MS or (now_ms - entry.ts_ms) < 0 then
         cache[key] = nil
+        polish_cache_remove_order(env._polish_cache_order, key)
         return nil
     end
     return entry.text
@@ -1768,13 +1878,12 @@ local function polish_cache_set(env, key, val, now_ms)
     end
     local cache = env._polish_cache
     local order = env._polish_cache_order
-    if not cache[key] then
-        order[#order + 1] = key
-        while #order > POLISH_CACHE_MAX_ENTRIES do
-            local oldest = table.remove(order, 1)
-            if oldest then
-                cache[oldest] = nil
-            end
+    polish_cache_remove_order(order, key)
+    order[#order + 1] = key
+    while #order > POLISH_CACHE_MAX_ENTRIES do
+        local oldest = table.remove(order, 1)
+        if oldest and oldest ~= key then
+            cache[oldest] = nil
         end
     end
     cache[key] = { text = val, ts_ms = now_ms }
