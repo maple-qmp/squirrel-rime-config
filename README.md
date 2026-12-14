@@ -19,7 +19,7 @@
 | `lua/semicolon_hint_filter.lua` | `lua/semicolon_hint_filter.lua` | 为单按 `;` 产出的全角（`；`）/半角（`;`）候选项添加 `全角` / `半角` 提示注释 |
 | `lua/en_lookup_return.lua` | `lua/en_lookup_return.lua` | `;` 英文模式下按回车直接上屏当前高亮候选项（不回退为原始 `;xxx` 编码） |
 | `lua/ai_fix_processor.lua` | `lua/ai_fix_processor.lua` | 按需本地 AI 渐进式纠偏与 5 风格润色处理器：第 1 次单按 `Control` 调用 `omlx` + `NexIME M1` 纠偏；第 2+ 次单按 `Control` 调用 `8080` + `REJECTED_CONVERSIONS_JSON` 换候选；`Control+Return` / `Option+Return` 单轮 `<<<ALT>>>` 生成 5 风格润色 |
-| `lua/ai_fix_filter.lua` | `lua/ai_fix_filter.lua` | 按需本地 AI 纠偏/换候选/5 风格润色滤镜：仅在当前组词触发命中时注入置顶候选（`✦AI` / `✦AI·换` / `✦纠错`..`✦英文`）、保留 preedit 并去重 |
+| `lua/ai_fix_filter.lua` | `lua/ai_fix_filter.lua` | 按需本地 AI 纠偏/换候选/5 风格润色滤镜：仅在当前组词触发命中时注入置顶候选（`✦AI` / `✦AI·换` / `✦AI·无更多` / `✦纠错`..`✦英文`）、保留 preedit 并去重 |
 | `lua/my_phrases_filter.lua` | `lua/my_phrases_filter.lua` | 读取本地 `my_phrases_private.txt` 实现个人快捷短语精确置顶 |
 | `lua/contacts_translator.lua` | `lua/contacts_translator.lua` | 读取本地 `contacts_private.tsv` 实现联系人姓名输入与 `dh` 查电话 |
 | `scripts/rime-update.sh` | `rime_update_private.sh` | 一键拉取 `rime-ice`、可选更新万象模型（`--gram`）与通讯录（`--contacts`）、编译并重载 |
@@ -92,15 +92,15 @@ alias rime-sync-contacts="$HOME/Library/Rime/sync_contacts_private.swift"
 
 - **触发方式**（仅在中文 `abc` 组词态生效；日常打字零触发、零延迟；`;` 英文模式与 `dh` 查电话模式自动跳过；已移除旧「双击 `Control` 润色」冲突路径）：
   1. **第 1 次左 / 右 `Control` 纯单按松开（`Control_L` / `Control_R`）**：调用本机回环地址 `127.0.0.1:18088` 的 `omlx`（`nexime-qwen3-0.6b-M1-4scheme-5pct-q8_0-mlx`，严格校验 446 个 `<py:...>` 词表、`lue/nue -> lve/nve` 归一化与错拼/中英混输编码，支持 `scheme` 默认 `quanpin`），将整句纠偏结果置顶为第 1 候选（带 `✦AI` 标记）。内置防误触状态机：按住期间若有其他键（如 `Control+BackSpace`、`Control+Return`、`Control+Shift+3/4`、宿主 `Ctrl+C/V/A`）或按住超过 `500 ms` 长按阈值，立即作废且绝不干扰原组合键。
-  2. **同一未上屏输入段内，第 2、3… 次再次单按松开 `Control`**：自动升级调用 `127.0.0.1:8080/v1/chat/completions` 换一个转换结果（`✦AI·换`）。采用单轮 `REJECTED_CONVERSIONS_JSON` 黑名单与 `<unimetype_context>` / `<unimetype_target>` XML 隔离（第 2 次至少排除第 1 次 `NexIME M1` 结果与原首候），固定 System Prompt 前缀命中上游 Prompt Cache；上屏、`Escape` 或输入串/分段变化时自动清空本段会话黑名单。
+  2. **同一未上屏输入段内，第 2、3… 次再次单按松开 `Control`**：自动升级调用 `127.0.0.1:8080/v1/chat/completions` 换一个转换结果（`✦AI·换`）。采用单轮 `REJECTED_CONVERSIONS_JSON` 黑名单与 `<unimetype_context>` / `<unimetype_target>` XML 隔离（第 2 次至少排除第 1 次 `NexIME M1` 结果与原首候），固定 System Prompt 前缀命中上游 Prompt Cache 并以语义通顺、贴合原拼音为硬约束（`reconvert_temperature: 0.1`）；当无其他真正通顺的合理读法时立即返回 `UNIMETYPE_NO_ALTERNATIVE`，保留当前已有候选并在 `comment` 显示轻量徽标 `✦AI·无更多`，且同一未修改输入段后续不再重复打满 `8080`；上屏、`Escape` 或输入串/分段变化时自动清空本段会话黑名单与耗尽状态。
   3. **`Control+Return`（主）与 `Option+Return`（`Alt+Return` / `Alt+KP_Enter`，备用）**：结合前文语境（`<context>`）、完整原始拼音音节线索（`<pinyin>`）与 `<message>` 原文（中英混输未覆盖整段时自动补全整段 `seg_input` 与写回跨度）单轮并发出 `<<<ALT>>>` 5 种风格润色，在列式（`stacked`）候选窗一页内竖向展示最多 5 条纯文本候选并在 `comment` 标注徽标：`✦纠错`、`✦精简`、`✦职场`、`✦委婉`、`✦英文`（按 `1`–`5` 直接上屏纯文本，且松开 `Control` 绝不误触单按逻辑）。
-- **故障静默降级与鉴权隔离**：仅允许请求本机回环地址（`127.0.0.1` / `localhost` / `[::1]`）。`polish_send_auth` 默认 `auto`，仅在目标端点与 `endpoint` 同源时才继承 `api_key`，避免将 `~/.omlx/settings.json` 的 `omlx` 密钥发往 `8080` 等跨端口服务（也可显式设为 `true` / `false` 或单独设置 `reconvert_api_key` / `polish_api_key`）。当服务未启动、未配置模型、鉴权失败、返回 `UNIMETYPE_NO_ALTERNATIVE`、输出因 `finish_reason == "length"` 截断或响应超时时，自动静默保留当前候选，不卡顿或中断输入。
+- **故障静默降级与鉴权隔离**：仅允许请求本机回环地址（`127.0.0.1` / `localhost` / `[::1]`）。`polish_send_auth` 默认 `auto`，仅在目标端点与 `endpoint` 同源时才继承 `api_key`，避免将 `~/.omlx/settings.json` 的 `omlx` 密钥发往 `8080` 等跨端口服务（也可显式设为 `true` / `false` 或单独设置 `reconvert_api_key` / `polish_api_key`）。当服务未启动、未配置模型、鉴权失败、返回 `UNIMETYPE_NO_ALTERNATIVE`（保留当前候选并标注 `✦AI·无更多` 且短路同段后续请求）、输出因 `finish_reason == "length"` 截断或响应超时时，自动静默保留当前候选，不卡顿或中断输入。
 - **启停本地服务**：
   ```bash
   brew services start jundot/omlx/omlx
   brew services stop jundot/omlx/omlx
   ```
-- **本地鉴权与配置（不入库）**：配置优先级为 `~/Library/Rime/ai_fix_private.json`（`0600`）> 环境变量 `RIME_AI_FIX_*` > `rime_ice.custom.yaml`（`ai_fix` 非敏感默认配置：纠偏默认 `http://127.0.0.1:18088/v1/completions` / `nexime-qwen3-0.6b-M1-4scheme-5pct-q8_0-mlx`，换候选默认 `http://127.0.0.1:8080/v1/chat/completions` / `codebuddy/deepseek-v4.1-flash`、`reconvert_max_time: 3.5`、`reconvert_max_tokens: 256`、`reconvert_temperature: 0.2`，5 风格润色默认 `Control+Return` + `Alt+Return`、`polish_max_time: 4.5`、`polish_max_tokens: 768`、`polish_temperature: 0.15`、`polish_send_auth: auto`）> `~/.omlx/settings.json`。API Key 仅保存在本机 `~/Library/Rime/ai_fix_private.json`，严禁写入仓库；如需填写密钥或覆盖默认端点/模型，可在本地创建 `~/Library/Rime/ai_fix_private.json` 并执行 `chmod 600 ~/Library/Rime/ai_fix_private.json`：
+- **本地鉴权与配置（不入库）**：配置优先级为 `~/Library/Rime/ai_fix_private.json`（`0600`）> 环境变量 `RIME_AI_FIX_*` > `rime_ice.custom.yaml`（`ai_fix` 非敏感默认配置：纠偏默认 `http://127.0.0.1:18088/v1/completions` / `nexime-qwen3-0.6b-M1-4scheme-5pct-q8_0-mlx`，换候选默认 `http://127.0.0.1:8080/v1/chat/completions` / `codebuddy/deepseek-v4.1-flash`、`reconvert_max_time: 3.5`、`reconvert_max_tokens: 256`、`reconvert_temperature: 0.1`，5 风格润色默认 `Control+Return` + `Alt+Return`、`polish_max_time: 4.5`、`polish_max_tokens: 768`、`polish_temperature: 0.15`、`polish_send_auth: auto`）> `~/.omlx/settings.json`。API Key 仅保存在本机 `~/Library/Rime/ai_fix_private.json`，严禁写入仓库；如需填写密钥或覆盖默认端点/模型，可在本地创建 `~/Library/Rime/ai_fix_private.json` 并执行 `chmod 600 ~/Library/Rime/ai_fix_private.json`：
   ```json
   {
     "endpoint": "http://127.0.0.1:18088/v1/completions",
@@ -112,7 +112,7 @@ alias rime-sync-contacts="$HOME/Library/Rime/sync_contacts_private.swift"
     "reconvert_model": "codebuddy/deepseek-v4.1-flash",
     "reconvert_max_time": 3.5,
     "reconvert_max_tokens": 256,
-    "reconvert_temperature": 0.2,
+    "reconvert_temperature": 0.1,
     "polish_enabled": true,
     "polish_trigger_key": "Control+Return",
     "polish_fallback_trigger_key": "Alt+Return",
