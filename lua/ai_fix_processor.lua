@@ -886,6 +886,7 @@ local function resolve_preedit_for_request(context, seg, cand, input_str, requir
         and active.input == input_str
         and active.seg_start == seg.start
         and active.seg_end == seg._end
+        and (not require_full_seg or (active.cand_start == seg.start and active.cand_end == seg._end))
         and type(active.preedit) == "string"
         and #trim(active.preedit) > 0
     then
@@ -917,7 +918,7 @@ local function sanitize_core(text)
     local s = text
     s = s:gsub("<[Tt][Hh][Ii][Nn][Kk]>.-</[Tt][Hh][Ii][Nn][Kk]>", "")
     s = s:gsub("<[Tt][Hh][Ii][Nn][Kk]>.*$", "")
-    s = s:gsub("</[Tt][Hh][Ii][Nn][Kk]>", "")
+    s = s:gsub("^.*</[Tt][Hh][Ii][Nn][Kk]>", "")
     s = s:gsub("<|[^|]*|>", "")
     s = s:gsub("<[Pp][Yy]:[^>]*>", "")
     s = s:gsub("[\r\n]+", "")
