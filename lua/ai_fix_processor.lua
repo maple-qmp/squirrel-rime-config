@@ -1,4 +1,4 @@
--- 方案 2A：按需本地 AI 整句纠偏与润色处理器（omlx + NexIME v2 + OpenAI 兼容润色）
+-- 方案 2A：按需本地 AI 整句纠偏与润色处理器（omlx + NexIME M1 + OpenAI 兼容润色）
 -- 纠偏触发：左/右 Control 纯单按松开（带防误触组合键与长按阈值保护，仅在 abc 中文组词态触发）
 -- 润色触发：连按两下 Control（不区分左右，默认 400ms 时间窗）或 Alt+Return / Alt+KP_Enter（Option+Return）
 -- 仅请求本机回环地址（127.0.0.1 / localhost / [::1]），不落盘输入明文，异常或超时静默降级。
@@ -13,7 +13,15 @@ local KEYCODE_CONTROL_L = 0xffe3
 local KEYCODE_CONTROL_R = 0xffe4
 
 local DEFAULT_ENDPOINT = "http://127.0.0.1:18088/v1/completions"
-local DEFAULT_MODEL = "nexime-qwen3-0.6b-pinyin-v2-mlx"
+local DEFAULT_MODEL = "nexime-qwen3-0.6b-M1-4scheme-5pct-q8_0-mlx"
+local DEFAULT_SCHEME = "quanpin"
+local VALID_SCHEMES = {
+    quanpin = true,
+    xiaohe = true,
+    ziranma = true,
+    microsoft = true,
+    chiboard = true,
+}
 local DEFAULT_CONNECT_TIMEOUT = 0.15
 local DEFAULT_MAX_TIME = 0.5
 local DEFAULT_MAX_TOKENS = 32
@@ -33,33 +41,34 @@ local CONFIG_REFRESH_SEC = 5
 
 local ACTIVE_KEY = "__rime_ai_fix_active"
 
--- Standard Mandarin pinyin syllables for greedy fallback segmentation when preedit lacks spaces
-local PINYIN_SYLLABLES = {}
+-- Exact 446 <py:...> tokens from NexIME M1 tokenizer_config.json (420 multi-char syllables + 26 single letters a..z)
+local M1_MULTI_SYLLABLES = {}
+local M1_PY_VOCAB = {}
 do
-    local list = {
-        "a","ai","an","ang","ao",
-        "ba","bai","ban","bang","bao","bei","ben","beng","bi","bian","biao","bie","bin","bing","bo","bu",
-        "ca","cai","can","cang","cao","ce","cen","ceng","cha","chai","chan","chang","chao","che","chen","cheng",
+    local multi_list = {
+        "ai","an","ang","ao",
+        "ba","bai","ban","bang","bao","bei","ben","beng","bi","bian","biang","biao","bie","bin","bing","bo","bong","bu",
+        "ca","cai","can","cang","cao","ce","cei","cen","ceng","cha","chai","chan","chang","chao","che","chen","cheng",
         "chi","chong","chou","chu","chua","chuai","chuan","chuang","chui","chun","chuo","ci","cong","cou","cu",
         "cuan","cui","cun","cuo",
-        "da","dai","dan","dang","dao","de","dei","den","deng","di","dia","dian","diao","die","ding","diu","dong",
+        "da","dai","dan","dang","dao","de","dei","den","deng","di","dia","dian","diao","die","din","ding","diu","dong",
         "dou","du","duan","dui","dun","duo",
-        "e","ei","en","eng","er",
+        "ei","en","eng","er",
         "fa","fan","fang","fei","fen","feng","fiao","fo","fou","fu",
         "ga","gai","gan","gang","gao","ge","gei","gen","geng","gong","gou","gu","gua","guai","guan","guang","gui",
         "gun","guo",
-        "ha","hai","han","hang","hao","he","hei","hen","heng","hong","hou","hu","hua","huai","huan","huang","hui",
+        "ha","hai","han","hang","hao","he","hei","hen","heng","hm","hng","hong","hou","hu","hua","huai","huan","huang","hui",
         "hun","huo",
         "ji","jia","jian","jiang","jiao","jie","jin","jing","jiong","jiu","ju","juan","jue","jun",
         "ka","kai","kan","kang","kao","ke","kei","ken","keng","kong","kou","ku","kua","kuai","kuan","kuang","kui",
         "kun","kuo",
-        "la","lai","lan","lang","lao","le","lei","leng","li","lia","lian","liang","liao","lie","lin","ling","liu",
-        "lo","long","lou","lu","luan","lue","lun","luo","lv","lve",
+        "la","lai","lan","lang","lao","le","lei","len","leng","li","lia","lian","liang","liao","lie","lin","ling","liu",
+        "lo","long","lou","lu","luan","lun","luo","lv","lve",
         "ma","mai","man","mang","mao","me","mei","men","meng","mi","mian","miao","mie","min","ming","miu","mo",
         "mou","mu",
-        "na","nai","nan","nang","nao","ne","nei","nen","neng","ni","nian","niang","niao","nie","nin","ning","niu",
-        "nong","nou","nu","nuan","nue","nun","nuo","nv","nve",
-        "o","ou",
+        "na","nai","nan","nang","nao","ne","nei","nen","neng","ng","ni","nia","nian","niang","niao","nie","nin","ning","niu",
+        "nong","nou","nu","nuan","nun","nuo","nv","nve",
+        "ou",
         "pa","pai","pan","pang","pao","pei","pen","peng","pi","pian","piao","pie","pin","ping","po","pou","pu",
         "qi","qia","qian","qiang","qiao","qie","qin","qing","qiong","qiu","qu","quan","que","qun",
         "ran","rang","rao","re","ren","reng","ri","rong","rou","ru","rua","ruan","rui","run","ruo",
@@ -68,16 +77,29 @@ do
         "suan","sui","sun","suo",
         "ta","tai","tan","tang","tao","te","tei","teng","ti","tian","tiao","tie","ting","tong","tou","tu","tuan",
         "tui","tun","tuo",
-        "wa","wai","wan","wang","wei","wen","weng","wo","wu",
+        "wa","wai","wan","wang","wei","wen","weng","wo","wong","wu",
         "xi","xia","xian","xiang","xiao","xie","xin","xing","xiong","xiu","xu","xuan","xue","xun",
         "ya","yan","yang","yao","ye","yi","yin","ying","yo","yong","you","yu","yuan","yue","yun",
         "za","zai","zan","zang","zao","ze","zei","zen","zeng","zha","zhai","zhan","zhang","zhao","zhe","zhei",
         "zhen","zheng","zhi","zhong","zhou","zhu","zhua","zhuai","zhuan","zhuang","zhui","zhun","zhuo","zi",
         "zong","zou","zu","zuan","zui","zun","zuo",
     }
-    for _, s in ipairs(list) do
-        PINYIN_SYLLABLES[s] = true
+    for _, s in ipairs(multi_list) do
+        M1_MULTI_SYLLABLES[s] = true
+        M1_PY_VOCAB[s] = true
     end
+    for c = string.byte("a"), string.byte("z") do
+        M1_PY_VOCAB[string.char(c)] = true
+    end
+end
+
+local function normalize_syllable(syl)
+    if syl == "lue" then
+        return "lve"
+    elseif syl == "nue" then
+        return "nve"
+    end
+    return syl
 end
 
 local function set_active_entry(input_str, seg_start, seg_end, text, preedit, sig, kind, label, cand_type, cand_start, cand_end)
@@ -170,6 +192,17 @@ local function trim(s)
         return ""
     end
     return s:match("^%s*(.-)%s*$") or ""
+end
+
+local function normalize_scheme(val)
+    if type(val) ~= "string" then
+        return nil
+    end
+    local s = trim(val):lower()
+    if VALID_SCHEMES[s] then
+        return s
+    end
+    return nil
 end
 
 local function parse_bool_str(val)
@@ -561,6 +594,7 @@ local function load_runtime_config(env, force)
         enabled = true,
         endpoint = DEFAULT_ENDPOINT,
         model = DEFAULT_MODEL,
+        scheme = DEFAULT_SCHEME,
         api_key = "",
         connect_timeout = DEFAULT_CONNECT_TIMEOUT,
         max_time = DEFAULT_MAX_TIME,
@@ -612,6 +646,8 @@ local function load_runtime_config(env, force)
         if enabled ~= nil then cfg.enabled = enabled end
         cfg.endpoint = read_schema_string(sc, "ai_fix/endpoint") or cfg.endpoint
         cfg.model = read_schema_string(sc, "ai_fix/model") or cfg.model
+        local sc_scheme = normalize_scheme(read_schema_string(sc, "ai_fix/scheme"))
+        if sc_scheme then cfg.scheme = sc_scheme end
         cfg.connect_timeout = read_schema_double(sc, "ai_fix/connect_timeout") or cfg.connect_timeout
         cfg.max_time = read_schema_double(sc, "ai_fix/max_time") or cfg.max_time
         cfg.max_tokens = read_schema_int(sc, "ai_fix/max_tokens") or cfg.max_tokens
@@ -636,6 +672,8 @@ local function load_runtime_config(env, force)
     if env_ep and #env_ep > 0 then cfg.endpoint = env_ep end
     local env_md = os.getenv("RIME_AI_FIX_MODEL")
     if env_md and #env_md > 0 then cfg.model = env_md end
+    local env_scheme = normalize_scheme(os.getenv("RIME_AI_FIX_SCHEME"))
+    if env_scheme then cfg.scheme = env_scheme end
     local env_key = os.getenv("RIME_AI_FIX_API_KEY")
     if env_key and #env_key > 0 then cfg.api_key = env_key end
     local env_hold = tonumber(os.getenv("RIME_AI_FIX_CONTROL_HOLD_MAX_MS") or "")
@@ -668,6 +706,8 @@ local function load_runtime_config(env, force)
             if type(priv.enabled) == "boolean" then cfg.enabled = priv.enabled end
             if type(priv.endpoint) == "string" and #priv.endpoint > 0 then cfg.endpoint = priv.endpoint end
             if type(priv.model) == "string" and #priv.model > 0 then cfg.model = priv.model end
+            local priv_scheme = normalize_scheme(priv.scheme)
+            if priv_scheme then cfg.scheme = priv_scheme end
             if type(priv.api_key) == "string" and #priv.api_key > 0 then cfg.api_key = priv.api_key end
             if tonumber(priv.connect_timeout) and tonumber(priv.connect_timeout) > 0 then
                 cfg.connect_timeout = tonumber(priv.connect_timeout)
@@ -797,22 +837,59 @@ local function segment_continuous_pinyin(raw)
     local i = 1
     local n = #s
     while i <= n do
-        local matched = nil
+        local matched_len = nil
+        local matched_tok = nil
         local max_len = math.min(6, n - i + 1)
         for l = max_len, 2, -1 do
-            local sub = s:sub(i, i + l - 1)
-            if PINYIN_SYLLABLES[sub] then
-                matched = sub
+            local sub = normalize_syllable(s:sub(i, i + l - 1))
+            if M1_MULTI_SYLLABLES[sub] then
+                matched_len = l
+                matched_tok = sub
                 break
             end
         end
-        if not matched then
-            matched = s:sub(i, i)
+        if not matched_len then
+            matched_len = 1
+            matched_tok = s:sub(i, i)
         end
-        tokens[#tokens + 1] = "<py:" .. matched .. ">"
-        i = i + #matched
+        tokens[#tokens + 1] = "<py:" .. matched_tok .. ">"
+        i = i + matched_len
     end
     return tokens
+end
+
+local function segment_unspaced_mixed(raw)
+    local tokens = {}
+    local pos = 1
+    local n = #raw
+    while pos <= n do
+        local us, ue = raw:find("[A-Z][A-Z]+", pos)
+        if not us then
+            local tail = raw:sub(pos)
+            for _, part in ipairs(segment_continuous_pinyin(tail)) do
+                tokens[#tokens + 1] = part
+            end
+            break
+        end
+        if us > pos then
+            local prefix = raw:sub(pos, us - 1)
+            for _, part in ipairs(segment_continuous_pinyin(prefix)) do
+                tokens[#tokens + 1] = part
+            end
+        end
+        tokens[#tokens + 1] = raw:sub(us, ue)
+        pos = ue + 1
+    end
+    return tokens
+end
+
+local function has_fragmented_preedit(src)
+    for word in src:gmatch("[A-Za-z]+") do
+        if #word == 1 and word >= "a" and word <= "z" and word ~= "a" and word ~= "e" and word ~= "o" then
+            return true
+        end
+    end
+    return false
 end
 
 local function build_syllable_tokens(preedit, fallback_input)
@@ -820,6 +897,15 @@ local function build_syllable_tokens(preedit, fallback_input)
     if type(preedit) == "string" and #preedit > 0 then
         local ascii_tail = preedit:match("([A-Za-z][A-Za-z%s']*)$")
         src = ascii_tail or preedit
+    end
+    if type(fallback_input) == "string" and fallback_input:match("^[A-Za-z']+$") then
+        local src_letters = src:gsub("[^A-Za-z]", "")
+        local fb_letters = fallback_input:gsub("[^A-Za-z]", "")
+        if #fb_letters > 0 and #src_letters < #fb_letters then
+            src = fallback_input
+        elseif fallback_input:match("^[A-Za-z]+$") and src:find("[%s']") and has_fragmented_preedit(src) then
+            src = fallback_input
+        end
     end
     if #trim(src) == 0 then
         src = fallback_input or ""
@@ -831,28 +917,41 @@ local function build_syllable_tokens(preedit, fallback_input)
 
     if has_delimiters then
         for word in trimmed:gmatch("[A-Za-z]+") do
-            local syl = word:lower()
-            if #syl <= 6 or PINYIN_SYLLABLES[syl] then
-                tokens[#tokens + 1] = "<py:" .. syl .. ">"
+            if word:find("[A-Z]") then
+                tokens[#tokens + 1] = word
             else
-                for _, part in ipairs(segment_continuous_pinyin(syl)) do
-                    tokens[#tokens + 1] = part
+                local syl = normalize_syllable(word)
+                if M1_PY_VOCAB[syl] then
+                    tokens[#tokens + 1] = "<py:" .. syl .. ">"
+                else
+                    for _, part in ipairs(segment_continuous_pinyin(word)) do
+                        tokens[#tokens + 1] = part
+                    end
                 end
             end
         end
     else
-        local letters = trimmed:lower():gsub("[^a-z]", "")
+        local letters = trimmed:gsub("[^A-Za-z]", "")
         if #letters > 0 then
-            if #letters <= 6 and PINYIN_SYLLABLES[letters] then
-                tokens[1] = "<py:" .. letters .. ">"
+            if letters:find("[A-Z]") then
+                tokens = segment_unspaced_mixed(letters)
             else
-                tokens = segment_continuous_pinyin(letters)
+                local syl = normalize_syllable(letters)
+                if M1_PY_VOCAB[syl] then
+                    tokens[1] = "<py:" .. syl .. ">"
+                else
+                    tokens = segment_continuous_pinyin(letters)
+                end
             end
         end
     end
 
     if #tokens == 0 and type(fallback_input) == "string" then
-        tokens = segment_continuous_pinyin(fallback_input)
+        if fallback_input:find("[A-Z]") then
+            tokens = segment_unspaced_mixed(fallback_input)
+        else
+            tokens = segment_continuous_pinyin(fallback_input)
+        end
     end
     return table.concat(tokens)
 end
@@ -1100,7 +1199,7 @@ local function request_omlx(cfg, prompt)
         prompt = prompt,
         max_tokens = cfg.max_tokens,
         temperature = 0,
-        stop = { "<|endoftext|>", "\n" },
+        stop = { "<|endoftext|>", "<|im_end|>", "\n" },
         stream = false,
     })
 
@@ -1264,7 +1363,8 @@ local function handle_fix(env, cfg, context, comp, seg, input_str, seg_input, ca
     end
 
     local ctx_text = extract_context_text(context, comp, seg)
-    local prompt = "<|ctx|>" .. ctx_text .. "<|scheme:quanpin|><|py|>" .. py_tokens .. "<|out|>"
+    local scheme = normalize_scheme(cfg.scheme) or DEFAULT_SCHEME
+    local prompt = "<|ctx|>" .. ctx_text .. "<|scheme:" .. scheme .. "|><|py|>" .. py_tokens .. "<|out|>"
 
     local requester = env._request_fn or request_omlx
     local ai_text = requester(cfg, prompt)
@@ -1494,6 +1594,11 @@ M._load_runtime_config = load_runtime_config
 M._request_omlx = request_omlx
 M._request_polish = request_polish
 M._get_now_ms = get_now_ms
+M._M1_PY_VOCAB = M1_PY_VOCAB
+M._M1_MULTI_SYLLABLES = M1_MULTI_SYLLABLES
+M._normalize_syllable = normalize_syllable
+M._normalize_scheme = normalize_scheme
+M._segment_continuous_pinyin = segment_continuous_pinyin
 M._clear_active_entry = clear_active_entry
 
 return M
