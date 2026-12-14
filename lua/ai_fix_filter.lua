@@ -60,14 +60,16 @@ local function resolve_filter_preedit(active, cand, target_slice, c_start, c_end
     return fallback
 end
 
-local function build_ai_candidate(active, seg)
+local function build_ai_candidate(active, seg, c_start, c_end)
     local cand_type = (type(active.cand_type) == "string" and #active.cand_type > 0)
         and active.cand_type or "ai_fix"
     local label = (type(active.label) == "string" and #active.label > 0)
         and active.label or "✦AI"
-    local c_start = (type(active.cand_start) == "number") and active.cand_start or seg.start
-    local c_end = (type(active.cand_end) == "number") and active.cand_end or seg._end
-    return Candidate(cand_type, c_start, c_end, active.text, label)
+    local start_pos = (type(c_start) == "number") and c_start
+        or ((type(active.cand_start) == "number") and active.cand_start or seg.start)
+    local end_pos = (type(c_end) == "number" and c_end > start_pos) and c_end
+        or ((type(active.cand_end) == "number" and active.cand_end > start_pos) and active.cand_end or seg._end)
+    return Candidate(cand_type, start_pos, end_pos, active.text, label)
 end
 
 local function ai_fix_filter(input, env)
@@ -120,7 +122,7 @@ local function ai_fix_filter(input, env)
         if not yielded_ai then
             yielded_ai = true
             local preedit = resolve_filter_preedit(active, cand, target_slice, c_start, c_end)
-            local ai_cand = build_ai_candidate(active, seg)
+            local ai_cand = build_ai_candidate(active, seg, c_start, c_end)
             if type(preedit) == "string" and #preedit > 0 then
                 ai_cand.preedit = preedit
             end
@@ -133,7 +135,7 @@ local function ai_fix_filter(input, env)
 
     if not yielded_ai then
         local preedit = resolve_filter_preedit(active, nil, target_slice, c_start, c_end)
-        local ai_cand = build_ai_candidate(active, seg)
+        local ai_cand = build_ai_candidate(active, seg, c_start, c_end)
         if type(preedit) == "string" and #preedit > 0 then
             ai_cand.preedit = preedit
         end
