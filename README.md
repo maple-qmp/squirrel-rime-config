@@ -18,8 +18,8 @@
 | `lua/en_prefix_autocap.lua` | `lua/en_prefix_autocap.lua` | `;` 英文前缀自动大小写补齐与 `abc` 混输模式生词补全排序协调 |
 | `lua/semicolon_hint_filter.lua` | `lua/semicolon_hint_filter.lua` | 为单按 `;` 产出的全角（`；`）/半角（`;`）候选项添加 `全角` / `半角` 提示注释 |
 | `lua/en_lookup_return.lua` | `lua/en_lookup_return.lua` | `;` 英文模式下按回车直接上屏当前高亮候选项（不回退为原始 `;xxx` 编码） |
-| `lua/ai_fix_processor.lua` | `lua/ai_fix_processor.lua` | 按需本地 AI 纠偏处理器：`Alt+Return` 调用本机 `omlx` + `NexIME v2`（`<= 500 ms` 静默降级） |
-| `lua/ai_fix_filter.lua` | `lua/ai_fix_filter.lua` | 按需本地 AI 纠偏滤镜：仅在当前组词触发命中时将 AI 结果置顶第 1 候选项（标记 `✦AI`）、保留 preedit 并去重 |
+| `lua/ai_fix_processor.lua` | `lua/ai_fix_processor.lua` | 按需本地 AI 纠偏与润色处理器：左/右 `Control` 纯单按调用 `omlx` + `NexIME v2` 纠偏；双击 `Control` 或 `Option+Return` 调用本机 OpenAI 兼容润色 |
+| `lua/ai_fix_filter.lua` | `lua/ai_fix_filter.lua` | 按需本地 AI 纠偏与润色滤镜：仅在当前组词触发命中时将结果置顶第 1 候选项（标记 `✦AI` / `✦润色`）、保留 preedit 并去重 |
 | `lua/my_phrases_filter.lua` | `lua/my_phrases_filter.lua` | 读取本地 `my_phrases_private.txt` 实现个人快捷短语精确置顶 |
 | `lua/contacts_translator.lua` | `lua/contacts_translator.lua` | 读取本地 `contacts_private.tsv` 实现联系人姓名输入与 `dh` 查电话 |
 | `scripts/rime-update.sh` | `rime_update_private.sh` | 一键拉取 `rime-ice`、可选更新万象模型（`--gram`）与通讯录（`--contacts`）、编译并重载 |
@@ -88,21 +88,31 @@ alias rime-sync-contacts="$HOME/Library/Rime/sync_contacts_private.swift"
 - **个人快捷短语**：按需在本地创建 `~/Library/Rime/my_phrases_private.txt`（每行 `短语<Tab>编码<Tab>权重`），并设置 `chmod 600 ~/Library/Rime/my_phrases_private.txt`，随后执行 `rime-update` 或重新部署。
 - **个人英文生词本**：首次通过 `;生词` 上屏词库外英文词时会自动创建 `~/Library/Rime/en_user_private.txt`（权限 `0600`，每行一个生词，支持实时读写）；如需删除误记生词，直接删掉对应行保存即可实时生效，无需重新部署。
 
-### 6. 按需本地 AI 纠偏（`omlx` + `NexIME v2`）
+### 6. 按需本地 AI 纠偏与润色（`omlx` + `NexIME v2` + OpenAI 兼容润色）
 
-- **触发方式**：中文全拼输入过程中（`abc` 态），按下 `Alt+Return` 调用本机回环地址 `127.0.0.1:18088` 的 `omlx`（`nexime-qwen3-0.6b-pinyin-v2-mlx`），将 AI 重排结果置顶为第 1 候选（带 `✦AI` 标记）。日常普通打字零触发、零延迟；`;` 英文模式与 `dh` 查电话模式自动跳过。
-- **故障静默降级**：当 `omlx` 服务未启动、鉴权失败或响应超过 `500 ms` 时，自动静默保留原候选，不卡顿或中断输入。
+- **触发方式**（仅在中文 `abc` 组词态生效；日常打字零触发、零延迟；`;` 英文模式与 `dh` 查电话模式自动跳过）：
+  1. **左 / 右 `Control` 纯单按松开（`Control_L` / `Control_R`）**：调用本机回环地址 `127.0.0.1:18088` 的 `omlx`（`nexime-qwen3-0.6b-pinyin-v2-mlx`），将整句纠偏结果置顶为第 1 候选（带 `✦AI` 标记）。内置防误触状态机：按住期间若有其他键（如 `Control+BackSpace`、`Control+Return`、`Control+Shift+3/4`、宿主 `Ctrl+C/V/A`）或按住超过 `500 ms` 长按阈值，立即作废且绝不干扰原组合键。
+  2. **连按两下 `Control`（默认 `400 ms` 时间窗，不区分左右 `L+L` / `R+R` / `L+R`）**：基于第 1 下产生的 `✦AI` 候选（或当前高亮/首候）发往本机 OpenAI 兼容 `/v1/chat/completions` 接口润色并置顶为 `✦润色` 候选，同时重置状态防止三连击误触。
+  3. **`Option+Return`（`Alt+Return` / `Alt+KP_Enter`）**：跳过拼音纠偏，直接将当前高亮候选发送至本机 `/v1/chat/completions` 润色并置顶为 `✦润色` 候选。
+- **故障静默降级**：仅允许请求本机回环地址（`127.0.0.1` / `localhost` / `[::1]`）。当服务未启动、未配置 `polish_model`、鉴权失败或响应超时（纠偏默认 `0.5 s`、润色默认 `3.0 s`）时，自动静默保留原候选（或第 1 下的 `✦AI` 候选），不卡顿或中断输入。
 - **启停本地服务**：
   ```bash
   brew services start jundot/omlx/omlx
   brew services stop jundot/omlx/omlx
   ```
-- **本地鉴权配置（不入库）**：配置优先级为 `~/Library/Rime/ai_fix_private.json`（`0600`）> 环境变量 `RIME_AI_FIX_*` > `rime_ice.custom.yaml`（`ai_fix` 非敏感配置）> `~/.omlx/settings.json`。如需独立配置，可在本地创建 `~/Library/Rime/ai_fix_private.json` 并执行 `chmod 600 ~/Library/Rime/ai_fix_private.json`：
+- **本地鉴权与润色配置（不入库）**：配置优先级为 `~/Library/Rime/ai_fix_private.json`（`0600`）> 环境变量 `RIME_AI_FIX_*` > `rime_ice.custom.yaml`（`ai_fix` 非敏感默认配置：纠偏默认指向 `http://127.0.0.1:18088/v1/completions` 的 `nexime-qwen3-0.6b-pinyin-v2-mlx`，润色默认指向 `http://127.0.0.1:8080/v1/chat/completions` 的 `qwenwork/deepseek-flash`）> `~/.omlx/settings.json`。API Key 仅保存在本机 `~/Library/Rime/ai_fix_private.json`，严禁写入仓库；如需填写密钥或覆盖默认端点/模型，可在本地创建 `~/Library/Rime/ai_fix_private.json` 并执行 `chmod 600 ~/Library/Rime/ai_fix_private.json`：
   ```json
   {
     "endpoint": "http://127.0.0.1:18088/v1/completions",
     "model": "nexime-qwen3-0.6b-pinyin-v2-mlx",
-    "api_key": "<YOUR_OMLX_API_KEY>"
+    "api_key": "<YOUR_OMLX_API_KEY>",
+    "polish_enabled": true,
+    "polish_endpoint": "http://127.0.0.1:8080/v1/chat/completions",
+    "polish_model": "qwenwork/deepseek-flash",
+    "polish_api_key": "<OPTIONAL_POLISH_API_KEY>",
+    "polish_max_time": 3.0,
+    "polish_max_tokens": 128,
+    "double_tap_window_ms": 400
   }
   ```
 

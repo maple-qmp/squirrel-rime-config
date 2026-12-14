@@ -48,7 +48,7 @@ patch:
   "recognizer/patterns/en_lookup": "^;[A-Za-z][A-Za-z0-9_.-]*$"
   # 智能句号（"." / "。"）+ 智能斜杠（"/" / "、"）+ AI 斜杠命令实时直通（位于 ascii_composer 之后、recognizer/speller 之前）
   "engine/processors/@after 1": lua_processor@*smart_punct
-  # 方案 2A：Alt+Return 按需本地 AI 整句纠偏（位于 smart_punct 之后、recognizer 之前；仅在 abc 中文组词态触发）
+  # 方案 2A：左右 Control 纯单按纠偏 + 双击 Control / Option+Return 本地润色（位于 smart_punct 之后、recognizer 之前；仅在 abc 中文组词态触发）
   "engine/processors/@after 2": lua_processor@*ai_fix_processor
   # 分号英文模式（en_lookup）下回车直接上屏当前高亮候选项（位于 express_editor 之前）
   "engine/processors/@before last": lua_processor@*en_lookup_return
@@ -60,16 +60,25 @@ patch:
   "engine/filters/@before last": lua_filter@*en_prefix_autocap
   # 单按分号 ";" 候选项全角 / 半角区分提示
   "engine/filters/@next": lua_filter@*semicolon_hint_filter
-  # 方案 2A：按需本地 AI 纠偏候选项置顶（位于 uniquifier 之后，保证 ✦AI 首候稳定生效）
+  # 方案 2A：按需本地 AI 纠偏/润色候选项置顶（位于 uniquifier 之后，保证 ✦AI / ✦润色 首候稳定生效）
   "engine/filters/@after last": lua_filter@*ai_fix_filter
   "engine/filters/@before 0": lua_filter@*my_phrases_filter
   ai_fix:
-    trigger_key: Alt+Return
+    enabled: true
     endpoint: http://127.0.0.1:18088/v1/completions
     model: nexime-qwen3-0.6b-pinyin-v2-mlx
     connect_timeout: 0.15
     max_time: 0.5
     max_tokens: 32
+    control_hold_max_ms: 500
+    double_tap_window_ms: 400
+    polish_enabled: true
+    polish_trigger_key: Alt+Return
+    polish_endpoint: http://127.0.0.1:8080/v1/chat/completions
+    polish_model: qwenwork/deepseek-flash
+    polish_max_time: 3.0
+    polish_max_tokens: 128
+    polish_system_prompt: "请在不改变原意的前提下润色用户输入的中文，修正语病、错别字和不通顺之处，使其更自然流畅。仅直接输出润色后的中文文本，不要添加任何解释、引号、Markdown 或多余前后缀。"
   en_lookup:
     tag: en_lookup
     dictionary: melt_eng
