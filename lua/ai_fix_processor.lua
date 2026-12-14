@@ -1,6 +1,7 @@
--- 方案 2A：按需本地 AI 整句纠偏处理器（omlx + NexIME v2）
--- 触发键：默认 Alt+Return（仅在 abc 中文组词态触发，避开 ; en_lookup 与 dh 查电话模式）
--- 仅请求本机回环地址（127.0.0.1 / localhost / [::1]），不落盘输入明文，异常或超时 <=500ms 静默降级。
+-- 方案 2A：按需本地 AI 整句纠偏与润色处理器（omlx + NexIME v2 + OpenAI 兼容润色）
+-- 纠偏触发：左/右 Control 纯单按松开（带防误触组合键与长按阈值保护，仅在 abc 中文组词态触发）
+-- 润色触发：连按两下 Control（不区分左右，默认 400ms 时间窗）或 Alt+Return / Alt+KP_Enter（Option+Return）
+-- 仅请求本机回环地址（127.0.0.1 / localhost / [::1]），不落盘输入明文，异常或超时静默降级。
 
 local M = {}
 
@@ -8,12 +9,24 @@ local kRejected = 0
 local kAccepted = 1
 local kNoop = 2
 
+local KEYCODE_CONTROL_L = 0xffe3
+local KEYCODE_CONTROL_R = 0xffe4
+
 local DEFAULT_ENDPOINT = "http://127.0.0.1:18088/v1/completions"
 local DEFAULT_MODEL = "nexime-qwen3-0.6b-pinyin-v2-mlx"
-local DEFAULT_TRIGGER_KEY = "Alt+Return"
 local DEFAULT_CONNECT_TIMEOUT = 0.15
 local DEFAULT_MAX_TIME = 0.5
 local DEFAULT_MAX_TOKENS = 32
+local DEFAULT_CONTROL_HOLD_MAX_MS = 500
+local DEFAULT_DOUBLE_TAP_WINDOW_MS = 400
+
+local DEFAULT_POLISH_TRIGGER_KEY = "Alt+Return"
+local DEFAULT_POLISH_ENDPOINT = "http://127.0.0.1:18088/v1/chat/completions"
+local DEFAULT_POLISH_MODEL = ""
+local DEFAULT_POLISH_MAX_TIME = 3.0
+local DEFAULT_POLISH_MAX_TOKENS = 128
+local DEFAULT_POLISH_SYSTEM_PROMPT = "请在不改变原意的前提下润色用户输入的中文，修正语病、错别字和不通顺之处，使其更自然流畅。仅直接输出润色后的中文文本，不要添加任何解释、引号、Markdown 或多余前后缀。"
+
 local PROCESS_OVERHEAD_SEC = 0.05
 local MAX_CTX_CHARS = 32
 local CONFIG_REFRESH_SEC = 5
@@ -67,7 +80,7 @@ do
     end
 end
 
-local function set_active_entry(input_str, seg_start, seg_end, text, preedit, sig)
+local function set_active_entry(input_str, seg_start, seg_end, text, preedit, sig, kind, label, cand_type, cand_start, cand_end)
     _G[ACTIVE_KEY] = {
         input = input_str,
         seg_start = seg_start,
@@ -75,6 +88,11 @@ local function set_active_entry(input_str, seg_start, seg_end, text, preedit, si
         text = text,
         preedit = preedit or "",
         sig = sig or "",
+        kind = kind or "fix",
+        label = label or "✦AI",
+        cand_type = cand_type or "ai_fix",
+        cand_start = cand_start or seg_start,
+        cand_end = cand_end or seg_end,
     }
 end
 
@@ -90,29 +108,61 @@ local function clear_active_entry()
     _G[ACTIVE_KEY] = nil
 end
 
-local function sync_active_with_context(ctx)
+local function clear_control_state(env)
+    if env then
+        env._pending_control = nil
+        env._last_control_tap = nil
+    end
+end
+
+local function sync_state_with_context(env, ctx)
     local active = get_active_entry()
-    if not active then
+    local pending = env and env._pending_control
+    local last_tap = env and env._last_control_tap
+    if not active and not pending and not last_tap then
         return
     end
+
     if not ctx or not ctx:is_composing() then
         clear_active_entry()
+        clear_control_state(env)
         return
     end
+
     local input_str = ctx.input or ""
-    if input_str ~= active.input then
-        clear_active_entry()
-        return
-    end
     local comp = ctx.composition
-    if not comp or comp:empty() then
+    local seg = (comp and not comp:empty()) and comp:back() or nil
+    if not seg then
         clear_active_entry()
+        clear_control_state(env)
         return
     end
-    local seg = comp:back()
-    if not seg or seg.start ~= active.seg_start or seg._end ~= active.seg_end then
+
+    if active and (active.input ~= input_str or active.seg_start ~= seg.start or active.seg_end ~= seg._end) then
         clear_active_entry()
     end
+    if env and pending and (pending.input ~= input_str or pending.seg_start ~= seg.start or pending.seg_end ~= seg._end) then
+        env._pending_control = nil
+    end
+    if env and last_tap and (last_tap.input ~= input_str or last_tap.seg_start ~= seg.start or last_tap.seg_end ~= seg._end) then
+        env._last_control_tap = nil
+    end
+end
+
+local function get_now_ms(env)
+    if env and type(env._now_ms_fn) == "function" then
+        local ok, v = pcall(env._now_ms_fn)
+        if ok and type(v) == "number" then
+            return v
+        end
+    end
+    if rime_api and type(rime_api.get_time_ms) == "function" then
+        local ok, v = pcall(rime_api.get_time_ms)
+        if ok and type(v) == "number" then
+            return v
+        end
+    end
+    return math.floor(os.time() * 1000)
 end
 
 local function trim(s)
@@ -122,11 +172,24 @@ local function trim(s)
     return s:match("^%s*(.-)%s*$") or ""
 end
 
+local function parse_bool_str(val)
+    if type(val) ~= "string" then
+        return nil
+    end
+    local lower = trim(val):lower()
+    if lower == "1" or lower == "true" or lower == "yes" or lower == "on" then
+        return true
+    elseif lower == "0" or lower == "false" or lower == "no" or lower == "off" then
+        return false
+    end
+    return nil
+end
+
 local function shell_quote(s)
     return "'" .. tostring(s):gsub("'", "'\\''") .. "'"
 end
 
-local function format_host_endpoint(host, port)
+local function format_host_endpoint(host, port, path)
     if type(host) ~= "string" or #host == 0 then
         return nil
     end
@@ -140,7 +203,8 @@ local function format_host_endpoint(host, port)
     elseif h:find(":", 1, true) and h:sub(1, 1) ~= "[" then
         h = "[" .. h .. "]"
     end
-    return string.format("http://%s:%d/v1/completions", h, math.floor(p))
+    local suffix = (type(path) == "string" and #path > 0) and path or "/v1/completions"
+    return string.format("http://%s:%d%s", h, math.floor(p), suffix)
 end
 
 local function is_loopback_endpoint(url)
@@ -450,12 +514,46 @@ local function read_json_file(path)
     return nil
 end
 
+local function read_schema_string(sc, key)
+    local ok, v = pcall(function() return sc:get_string(key) end)
+    if ok and type(v) == "string" and #v > 0 then
+        return v
+    end
+    return nil
+end
+
+local function read_schema_double(sc, key)
+    local ok, v = pcall(function() return sc:get_double(key) end)
+    if ok and type(v) == "number" and v > 0 then
+        return v
+    end
+    return nil
+end
+
+local function read_schema_int(sc, key)
+    local ok, v = pcall(function() return sc:get_int(key) end)
+    if ok and type(v) == "number" and v > 0 then
+        return math.floor(v)
+    end
+    return nil
+end
+
+local function read_schema_bool(sc, key)
+    if sc.get_bool then
+        local ok, v = pcall(function() return sc:get_bool(key) end)
+        if ok and type(v) == "boolean" then
+            return v
+        end
+    end
+    return nil
+end
+
 -- Precedence (lowest to highest):
 --   hardcoded defaults < ~/.omlx/settings.json < rime_ice.custom.yaml (schema.config)
 --   < environment variables (RIME_AI_FIX_*) < <user_data_dir>/ai_fix_private.json (0600)
 local function load_runtime_config(env, force)
     local now = os.time()
-    if not force and env._ai_cfg and (now - (env._ai_cfg_ts or 0)) < CONFIG_REFRESH_SEC then
+    if not force and env and env._ai_cfg and (now - (env._ai_cfg_ts or 0)) < CONFIG_REFRESH_SEC then
         return env._ai_cfg
     end
 
@@ -464,10 +562,20 @@ local function load_runtime_config(env, force)
         endpoint = DEFAULT_ENDPOINT,
         model = DEFAULT_MODEL,
         api_key = "",
-        trigger_key = DEFAULT_TRIGGER_KEY,
         connect_timeout = DEFAULT_CONNECT_TIMEOUT,
         max_time = DEFAULT_MAX_TIME,
         max_tokens = DEFAULT_MAX_TOKENS,
+        control_hold_max_ms = DEFAULT_CONTROL_HOLD_MAX_MS,
+        double_tap_window_ms = DEFAULT_DOUBLE_TAP_WINDOW_MS,
+        polish_enabled = true,
+        polish_trigger_key = DEFAULT_POLISH_TRIGGER_KEY,
+        polish_endpoint = DEFAULT_POLISH_ENDPOINT,
+        polish_model = DEFAULT_POLISH_MODEL,
+        polish_api_key = "",
+        polish_connect_timeout = nil,
+        polish_max_time = DEFAULT_POLISH_MAX_TIME,
+        polish_max_tokens = DEFAULT_POLISH_MAX_TOKENS,
+        polish_system_prompt = DEFAULT_POLISH_SYSTEM_PROMPT,
     }
 
     -- 1. Local omlx settings fallback (lowest override, also supplies auth.api_key)
@@ -482,9 +590,13 @@ local function load_runtime_config(env, force)
         local omlx_cfg = read_json_file(omlx_path)
         if omlx_cfg then
             if type(omlx_cfg.server) == "table" then
-                local ep = format_host_endpoint(omlx_cfg.server.host, omlx_cfg.server.port)
+                local ep = format_host_endpoint(omlx_cfg.server.host, omlx_cfg.server.port, "/v1/completions")
                 if ep then
                     cfg.endpoint = ep
+                end
+                local pep = format_host_endpoint(omlx_cfg.server.host, omlx_cfg.server.port, "/v1/chat/completions")
+                if pep then
+                    cfg.polish_endpoint = pep
                 end
             end
             if type(omlx_cfg.auth) == "table" and type(omlx_cfg.auth.api_key) == "string" then
@@ -496,27 +608,55 @@ local function load_runtime_config(env, force)
     -- 2. Schema config (rime_ice.custom.yaml ai_fix/*; non-secret overrides)
     if env and env.engine and env.engine.schema and env.engine.schema.config then
         local sc = env.engine.schema.config
-        local ep = sc:get_string("ai_fix/endpoint")
-        if ep and #ep > 0 then cfg.endpoint = ep end
-        local md = sc:get_string("ai_fix/model")
-        if md and #md > 0 then cfg.model = md end
-        local tk = sc:get_string("ai_fix/trigger_key")
-        if tk and #tk > 0 then cfg.trigger_key = tk end
-        local ct = sc:get_double("ai_fix/connect_timeout")
-        if ct and ct > 0 then cfg.connect_timeout = ct end
-        local mt = sc:get_double("ai_fix/max_time")
-        if mt and mt > 0 then cfg.max_time = mt end
-        local mtok = sc:get_int("ai_fix/max_tokens")
-        if mtok and mtok > 0 then cfg.max_tokens = mtok end
+        local enabled = read_schema_bool(sc, "ai_fix/enabled")
+        if enabled ~= nil then cfg.enabled = enabled end
+        cfg.endpoint = read_schema_string(sc, "ai_fix/endpoint") or cfg.endpoint
+        cfg.model = read_schema_string(sc, "ai_fix/model") or cfg.model
+        cfg.connect_timeout = read_schema_double(sc, "ai_fix/connect_timeout") or cfg.connect_timeout
+        cfg.max_time = read_schema_double(sc, "ai_fix/max_time") or cfg.max_time
+        cfg.max_tokens = read_schema_int(sc, "ai_fix/max_tokens") or cfg.max_tokens
+        cfg.control_hold_max_ms = read_schema_int(sc, "ai_fix/control_hold_max_ms") or cfg.control_hold_max_ms
+        cfg.double_tap_window_ms = read_schema_int(sc, "ai_fix/double_tap_window_ms") or cfg.double_tap_window_ms
+
+        local p_enabled = read_schema_bool(sc, "ai_fix/polish_enabled")
+        if p_enabled ~= nil then cfg.polish_enabled = p_enabled end
+        cfg.polish_trigger_key = read_schema_string(sc, "ai_fix/polish_trigger_key") or cfg.polish_trigger_key
+        cfg.polish_endpoint = read_schema_string(sc, "ai_fix/polish_endpoint") or cfg.polish_endpoint
+        cfg.polish_model = read_schema_string(sc, "ai_fix/polish_model") or cfg.polish_model
+        cfg.polish_connect_timeout = read_schema_double(sc, "ai_fix/polish_connect_timeout") or cfg.polish_connect_timeout
+        cfg.polish_max_time = read_schema_double(sc, "ai_fix/polish_max_time") or cfg.polish_max_time
+        cfg.polish_max_tokens = read_schema_int(sc, "ai_fix/polish_max_tokens") or cfg.polish_max_tokens
+        cfg.polish_system_prompt = read_schema_string(sc, "ai_fix/polish_system_prompt") or cfg.polish_system_prompt
     end
 
     -- 3. Environment variable overrides
+    local env_enabled = parse_bool_str(os.getenv("RIME_AI_FIX_ENABLED"))
+    if env_enabled ~= nil then cfg.enabled = env_enabled end
     local env_ep = os.getenv("RIME_AI_FIX_ENDPOINT")
     if env_ep and #env_ep > 0 then cfg.endpoint = env_ep end
     local env_md = os.getenv("RIME_AI_FIX_MODEL")
     if env_md and #env_md > 0 then cfg.model = env_md end
     local env_key = os.getenv("RIME_AI_FIX_API_KEY")
     if env_key and #env_key > 0 then cfg.api_key = env_key end
+    local env_hold = tonumber(os.getenv("RIME_AI_FIX_CONTROL_HOLD_MAX_MS") or "")
+    if env_hold and env_hold > 0 then cfg.control_hold_max_ms = math.floor(env_hold) end
+    local env_dt = tonumber(os.getenv("RIME_AI_FIX_DOUBLE_TAP_WINDOW_MS") or "")
+    if env_dt and env_dt > 0 then cfg.double_tap_window_ms = math.floor(env_dt) end
+
+    local env_pe = parse_bool_str(os.getenv("RIME_AI_FIX_POLISH_ENABLED"))
+    if env_pe ~= nil then cfg.polish_enabled = env_pe end
+    local env_pep = os.getenv("RIME_AI_FIX_POLISH_ENDPOINT")
+    if env_pep and #env_pep > 0 then cfg.polish_endpoint = env_pep end
+    local env_pmd = os.getenv("RIME_AI_FIX_POLISH_MODEL")
+    if env_pmd and #env_pmd > 0 then cfg.polish_model = env_pmd end
+    local env_pkey = os.getenv("RIME_AI_FIX_POLISH_API_KEY")
+    if env_pkey and #env_pkey > 0 then cfg.polish_api_key = env_pkey end
+    local env_pmt = tonumber(os.getenv("RIME_AI_FIX_POLISH_MAX_TIME") or "")
+    if env_pmt and env_pmt > 0 then cfg.polish_max_time = env_pmt end
+    local env_pmtok = tonumber(os.getenv("RIME_AI_FIX_POLISH_MAX_TOKENS") or "")
+    if env_pmtok and env_pmtok > 0 then cfg.polish_max_tokens = math.floor(env_pmtok) end
+    local env_psp = os.getenv("RIME_AI_FIX_POLISH_SYSTEM_PROMPT")
+    if env_psp and #env_psp > 0 then cfg.polish_system_prompt = env_psp end
 
     -- 4. Local private override file (<user_data_dir>/ai_fix_private.json, 0600)
     local user_dir = (env and env._user_data_dir)
@@ -525,11 +665,10 @@ local function load_runtime_config(env, force)
     if #user_dir > 0 then
         local priv = read_json_file(user_dir .. "/ai_fix_private.json")
         if priv then
-            if priv.enabled == false then cfg.enabled = false end
+            if type(priv.enabled) == "boolean" then cfg.enabled = priv.enabled end
             if type(priv.endpoint) == "string" and #priv.endpoint > 0 then cfg.endpoint = priv.endpoint end
             if type(priv.model) == "string" and #priv.model > 0 then cfg.model = priv.model end
             if type(priv.api_key) == "string" and #priv.api_key > 0 then cfg.api_key = priv.api_key end
-            if type(priv.trigger_key) == "string" and #priv.trigger_key > 0 then cfg.trigger_key = priv.trigger_key end
             if tonumber(priv.connect_timeout) and tonumber(priv.connect_timeout) > 0 then
                 cfg.connect_timeout = tonumber(priv.connect_timeout)
             end
@@ -539,11 +678,45 @@ local function load_runtime_config(env, force)
             if tonumber(priv.max_tokens) and tonumber(priv.max_tokens) > 0 then
                 cfg.max_tokens = math.floor(tonumber(priv.max_tokens))
             end
+            if tonumber(priv.control_hold_max_ms) and tonumber(priv.control_hold_max_ms) > 0 then
+                cfg.control_hold_max_ms = math.floor(tonumber(priv.control_hold_max_ms))
+            end
+            if tonumber(priv.double_tap_window_ms) and tonumber(priv.double_tap_window_ms) > 0 then
+                cfg.double_tap_window_ms = math.floor(tonumber(priv.double_tap_window_ms))
+            end
+
+            if type(priv.polish_enabled) == "boolean" then cfg.polish_enabled = priv.polish_enabled end
+            if type(priv.polish_trigger_key) == "string" and #priv.polish_trigger_key > 0 then
+                cfg.polish_trigger_key = priv.polish_trigger_key
+            end
+            if type(priv.polish_endpoint) == "string" and #priv.polish_endpoint > 0 then
+                cfg.polish_endpoint = priv.polish_endpoint
+            end
+            if type(priv.polish_model) == "string" then
+                cfg.polish_model = priv.polish_model
+            end
+            if type(priv.polish_api_key) == "string" and #priv.polish_api_key > 0 then
+                cfg.polish_api_key = priv.polish_api_key
+            end
+            if tonumber(priv.polish_connect_timeout) and tonumber(priv.polish_connect_timeout) > 0 then
+                cfg.polish_connect_timeout = tonumber(priv.polish_connect_timeout)
+            end
+            if tonumber(priv.polish_max_time) and tonumber(priv.polish_max_time) > 0 then
+                cfg.polish_max_time = tonumber(priv.polish_max_time)
+            end
+            if tonumber(priv.polish_max_tokens) and tonumber(priv.polish_max_tokens) > 0 then
+                cfg.polish_max_tokens = math.floor(tonumber(priv.polish_max_tokens))
+            end
+            if type(priv.polish_system_prompt) == "string" and #priv.polish_system_prompt > 0 then
+                cfg.polish_system_prompt = priv.polish_system_prompt
+            end
         end
     end
 
-    env._ai_cfg = cfg
-    env._ai_cfg_ts = now
+    if env then
+        env._ai_cfg = cfg
+        env._ai_cfg_ts = now
+    end
     return cfg
 end
 
@@ -684,12 +857,27 @@ local function build_syllable_tokens(preedit, fallback_input)
     return table.concat(tokens)
 end
 
-local function resolve_preedit_for_request(context, seg, cand, input_str)
-    if cand and cand.type ~= "ai_fix" and type(cand.preedit) == "string" and #trim(cand.preedit) > 0 then
+local function is_ai_candidate(cand)
+    return cand and (cand.type == "ai_fix" or cand.type == "ai_polish")
+end
+
+local function cand_covers_seg(cand, seg)
+    if not cand or not seg then
+        return false
+    end
+    if type(cand.start) == "number" and type(cand._end) == "number" then
+        return cand.start == seg.start and cand._end == seg._end
+    end
+    return true
+end
+
+local function resolve_preedit_for_request(context, seg, cand, input_str, require_full_seg)
+    local cand_ok = cand and (not require_full_seg or cand_covers_seg(cand, seg))
+    if cand_ok and not is_ai_candidate(cand) and type(cand.preedit) == "string" and #trim(cand.preedit) > 0 then
         return cand.preedit
     end
 
-    if cand and type(cand.preedit) == "string" and cand.preedit:find("[%s']") and #trim(cand.preedit) > 0 then
+    if cand_ok and type(cand.preedit) == "string" and cand.preedit:find("[%s']") and #trim(cand.preedit) > 0 then
         return cand.preedit
     end
 
@@ -711,7 +899,8 @@ local function resolve_preedit_for_request(context, seg, cand, input_str)
             local limit = math.min(cnt, 5)
             for i = 0, limit - 1 do
                 local mc = seg.menu.get_candidate_at and seg.menu:get_candidate_at(i)
-                if mc and mc.type ~= "ai_fix" and type(mc.preedit) == "string" and #trim(mc.preedit) > 0 then
+                local mc_ok = mc and (not require_full_seg or cand_covers_seg(mc, seg))
+                if mc_ok and not is_ai_candidate(mc) and type(mc.preedit) == "string" and #trim(mc.preedit) > 0 then
                     menu_preedit = mc.preedit
                     break
                 end
@@ -721,7 +910,7 @@ local function resolve_preedit_for_request(context, seg, cand, input_str)
     return menu_preedit or ""
 end
 
-local function sanitize_completion(text)
+local function sanitize_core(text)
     if type(text) ~= "string" then
         return nil
     end
@@ -733,6 +922,83 @@ local function sanitize_completion(text)
     s = s:gsub("<[Pp][Yy]:[^>]*>", "")
     s = s:gsub("[\r\n]+", "")
     s = trim(s)
+    if #s == 0 then
+        return nil
+    end
+    return s
+end
+
+local function sanitize_completion(text)
+    return sanitize_core(text)
+end
+
+local OUTER_QUOTE_PAIRS = {
+    { '"', '"' },
+    { "'", "'" },
+    { "“", "”" },
+    { "‘", "’" },
+    { "「", "」" },
+    { "『", "』" },
+}
+
+local function is_balanced_outer_pair(inner, open_q, close_q)
+    if open_q == close_q then
+        return inner:find(open_q, 1, true) == nil
+    end
+    local depth = 0
+    local i = 1
+    local n = #inner
+    local olen, clen = #open_q, #close_q
+    while i <= n do
+        if inner:sub(i, i + olen - 1) == open_q then
+            depth = depth + 1
+            i = i + olen
+        elseif inner:sub(i, i + clen - 1) == close_q then
+            depth = depth - 1
+            if depth < 0 then
+                return false
+            end
+            i = i + clen
+        else
+            i = i + 1
+        end
+    end
+    return depth == 0
+end
+
+local function strip_paired_quotes(s)
+    if type(s) ~= "string" then
+        return ""
+    end
+    local cur = trim(s)
+    local changed = true
+    while changed and #cur > 0 do
+        changed = false
+        for _, pair in ipairs(OUTER_QUOTE_PAIRS) do
+            local open_q, close_q = pair[1], pair[2]
+            local min_len = #open_q + #close_q
+            if #cur >= min_len
+                and cur:sub(1, #open_q) == open_q
+                and cur:sub(-#close_q) == close_q
+            then
+                local inner = cur:sub(#open_q + 1, #cur - #close_q)
+                if is_balanced_outer_pair(inner, open_q, close_q) then
+                    cur = trim(inner)
+                    changed = true
+                    break
+                end
+            end
+        end
+    end
+    return cur
+end
+
+local function sanitize_polish(text)
+    local s = sanitize_core(text)
+    if not s then
+        return nil
+    end
+    s = strip_paired_quotes(s)
     if #s == 0 then
         return nil
     end
@@ -762,30 +1028,17 @@ local function create_secret_curl_cfg(api_key)
     return path
 end
 
-local function request_omlx(cfg, prompt)
-    if not is_loopback_endpoint(cfg.endpoint) then
-        return nil, "non-loopback endpoint rejected"
-    end
-
-    local payload = json_encode({
-        model = cfg.model,
-        prompt = prompt,
-        max_tokens = cfg.max_tokens,
-        temperature = 0,
-        stop = { "<|endoftext|>", "\n" },
-        stream = false,
-    })
-
+local function curl_post_json(url, payload, api_key, connect_timeout, max_time)
     local auth_file = nil
-    if cfg.api_key and #cfg.api_key > 0 then
-        auth_file = create_secret_curl_cfg(cfg.api_key)
+    if api_key and #api_key > 0 then
+        auth_file = create_secret_curl_cfg(api_key)
         if not auth_file then
             return nil, "failed to prepare auth header"
         end
     end
 
-    local curl_max_time = math.max(0.05, (cfg.max_time or DEFAULT_MAX_TIME) - PROCESS_OVERHEAD_SEC)
-    local curl_connect_timeout = math.min(cfg.connect_timeout or DEFAULT_CONNECT_TIMEOUT, curl_max_time)
+    local curl_max_time = math.max(0.05, (max_time or DEFAULT_MAX_TIME) - PROCESS_OVERHEAD_SEC)
+    local curl_connect_timeout = math.min(connect_timeout or DEFAULT_CONNECT_TIMEOUT, curl_max_time)
 
     local ok_call, raw_out = pcall(function()
         local parts = {
@@ -804,7 +1057,7 @@ local function request_omlx(cfg, prompt)
         end
         parts[#parts + 1] = "--data-raw"
         parts[#parts + 1] = shell_quote(payload)
-        parts[#parts + 1] = shell_quote(cfg.endpoint)
+        parts[#parts + 1] = shell_quote(url)
 
         local cmd = table.concat(parts, " ") .. " 2>/dev/null"
         local pipe = io.popen(cmd, "r")
@@ -830,8 +1083,32 @@ local function request_omlx(cfg, prompt)
     end
 
     local parsed, perr = json_decode(body)
-    if not parsed or type(parsed.choices) ~= "table" or type(parsed.choices[1]) ~= "table" then
+    if not parsed or type(parsed) ~= "table" then
         return nil, perr or "invalid response json"
+    end
+    return parsed, nil
+end
+
+local function request_omlx(cfg, prompt)
+    if not is_loopback_endpoint(cfg.endpoint) then
+        return nil, "non-loopback endpoint rejected"
+    end
+
+    local payload = json_encode({
+        model = cfg.model,
+        prompt = prompt,
+        max_tokens = cfg.max_tokens,
+        temperature = 0,
+        stop = { "<|endoftext|>", "\n" },
+        stream = false,
+    })
+
+    local parsed, err = curl_post_json(cfg.endpoint, payload, cfg.api_key, cfg.connect_timeout, cfg.max_time)
+    if not parsed then
+        return nil, err
+    end
+    if type(parsed.choices) ~= "table" or type(parsed.choices[1]) ~= "table" then
+        return nil, "invalid response json"
     end
 
     local text = sanitize_completion(parsed.choices[1].text)
@@ -841,12 +1118,78 @@ local function request_omlx(cfg, prompt)
     return text, nil
 end
 
-local function is_trigger_key(key, trigger_key)
+local function request_polish(cfg, source_text)
+    if not cfg or not cfg.polish_enabled then
+        return nil, "polish disabled"
+    end
+    local model = trim(cfg.polish_model)
+    if #model == 0 then
+        return nil, "polish_model not configured"
+    end
+    if not is_loopback_endpoint(cfg.polish_endpoint) then
+        return nil, "non-loopback polish endpoint rejected"
+    end
+    if type(source_text) ~= "string" or #trim(source_text) == 0 then
+        return nil, "empty source text"
+    end
+
+    local api_key = (type(cfg.polish_api_key) == "string" and #cfg.polish_api_key > 0)
+        and cfg.polish_api_key or cfg.api_key
+
+    local payload = json_encode({
+        model = model,
+        messages = {
+            { role = "system", content = cfg.polish_system_prompt or DEFAULT_POLISH_SYSTEM_PROMPT },
+            { role = "user", content = source_text },
+        },
+        max_tokens = cfg.polish_max_tokens or DEFAULT_POLISH_MAX_TOKENS,
+        temperature = 0,
+        stream = false,
+    })
+
+    local connect_to = cfg.polish_connect_timeout or cfg.connect_timeout
+    local max_t = cfg.polish_max_time or DEFAULT_POLISH_MAX_TIME
+    local parsed, err = curl_post_json(cfg.polish_endpoint, payload, api_key, connect_to, max_t)
+    if not parsed then
+        return nil, err
+    end
+    if type(parsed.choices) ~= "table" or type(parsed.choices[1]) ~= "table" then
+        return nil, "invalid polish response json"
+    end
+    local c1 = parsed.choices[1]
+    local raw_content = (type(c1.message) == "table" and c1.message.content) or c1.text
+    local text = sanitize_polish(raw_content)
+    if not text then
+        return nil, "empty polish completion"
+    end
+    return text, nil
+end
+
+local function get_control_keycode(key)
+    local kc = key.keycode
+    if kc == KEYCODE_CONTROL_L or kc == KEYCODE_CONTROL_R then
+        return kc
+    end
+    local repr = key:repr()
+    if repr == "Control_L" or repr == "Release+Control_L" or repr == "Control+Control_L" or repr == "Control+Release+Control_L" then
+        return KEYCODE_CONTROL_L
+    end
+    if repr == "Control_R" or repr == "Release+Control_R" or repr == "Control+Control_R" or repr == "Control+Release+Control_R" then
+        return KEYCODE_CONTROL_R
+    end
+    return nil
+end
+
+local function has_other_modifiers(key)
+    return key:alt() or key:shift() or key:super()
+end
+
+local function is_polish_trigger_key(key, trigger_key)
     local repr = key:repr()
     if repr == trigger_key then
         return true
     end
-    if trigger_key == DEFAULT_TRIGGER_KEY then
+    if trigger_key == DEFAULT_POLISH_TRIGGER_KEY then
         if repr == "Alt+KP_Enter" then
             return true
         end
@@ -860,21 +1203,148 @@ local function is_trigger_key(key, trigger_key)
     return false
 end
 
+local function get_eligible_scope(context)
+    if not context or not context:is_composing() then
+        return nil
+    end
+    if context:get_option("ascii_mode") then
+        return nil
+    end
+
+    local input_str = context.input or ""
+    if #input_str == 0 or input_str:sub(1, 1) == ";" then
+        return nil
+    end
+
+    local comp = context.composition
+    if not comp or comp:empty() then
+        return nil
+    end
+
+    local seg = comp:back()
+    if not seg then
+        return nil
+    end
+
+    if not seg:has_tag("abc")
+        or seg:has_tag("en_lookup")
+        or seg:has_tag("punct")
+        or seg:has_tag("radical_lookup")
+        or seg:has_tag("raw")
+    then
+        return nil
+    end
+
+    local seg_input = input_str:sub(seg.start + 1, seg._end)
+    local seg_lower = seg_input:lower()
+    local input_lower = input_str:lower()
+    if (#seg_lower >= 3 and seg_lower:sub(1, 2) == "dh")
+        or (#input_lower >= 3 and input_lower:sub(1, 2) == "dh")
+    then
+        return nil
+    end
+
+    local cand = context:get_selected_candidate()
+    if not cand and seg.get_selected_candidate then
+        cand = seg:get_selected_candidate()
+    end
+    if cand and (cand.type == "contact_phone" or cand.type == "contact_name" or cand.type == "en_raw") then
+        return nil
+    end
+
+    return comp, seg, input_str, seg_input, cand
+end
+
+local function handle_fix(env, cfg, context, comp, seg, input_str, seg_input, cand)
+    local raw_preedit = resolve_preedit_for_request(context, seg, cand, input_str, true)
+    local py_tokens = build_syllable_tokens(raw_preedit, seg_input)
+    if #py_tokens == 0 then
+        return
+    end
+
+    local ctx_text = extract_context_text(context, comp, seg)
+    local prompt = "<|ctx|>" .. ctx_text .. "<|scheme:quanpin|><|py|>" .. py_tokens .. "<|out|>"
+
+    local requester = env._request_fn or request_omlx
+    local ai_text = requester(cfg, prompt)
+    if ai_text and #ai_text > 0 then
+        set_active_entry(input_str, seg.start, seg._end, ai_text, raw_preedit, prompt, "fix", "✦AI", "ai_fix", seg.start, seg._end)
+    else
+        clear_active_entry()
+    end
+
+    if context.refresh_non_confirmed_composition then
+        context:refresh_non_confirmed_composition()
+    end
+end
+
+local function resolve_polish_source(seg, cand, input_str, prefer_active)
+    if prefer_active then
+        local active = get_active_entry()
+        if active
+            and active.input == input_str
+            and active.seg_start == seg.start
+            and active.seg_end == seg._end
+            and type(active.text) == "string"
+            and #active.text > 0
+        then
+            return active.text, active.cand_start or seg.start, active.cand_end or seg._end, active.preedit
+        end
+    end
+
+    if cand and type(cand.text) == "string" and #cand.text > 0 then
+        local cs = (type(cand.start) == "number") and cand.start or seg.start
+        local ce = (type(cand._end) == "number") and cand._end or seg._end
+        return cand.text, cs, ce, cand.preedit
+    end
+
+    if seg and seg.menu and seg.menu.get_candidate_at then
+        local ok, mc = pcall(function() return seg.menu:get_candidate_at(0) end)
+        if ok and mc and type(mc.text) == "string" and #mc.text > 0 then
+            local cs = (type(mc.start) == "number") and mc.start or seg.start
+            local ce = (type(mc._end) == "number") and mc._end or seg._end
+            return mc.text, cs, ce, mc.preedit
+        end
+    end
+    return nil, seg.start, seg._end, nil
+end
+
+local function handle_polish(env, cfg, context, seg, input_str, cand, prefer_active)
+    local source_text, cand_start, cand_end, source_preedit = resolve_polish_source(seg, cand, input_str, prefer_active)
+    if not source_text or #trim(source_text) == 0 then
+        return
+    end
+
+    local raw_preedit = (type(source_preedit) == "string" and #trim(source_preedit) > 0)
+        and source_preedit
+        or resolve_preedit_for_request(context, seg, cand, input_str, false)
+    local requester = env._polish_request_fn or request_polish
+    local polished = requester(cfg, source_text)
+    if polished and #polished > 0 then
+        set_active_entry(input_str, seg.start, seg._end, polished, raw_preedit, source_text, "polish", "✦润色", "ai_polish", cand_start, cand_end)
+        if context.refresh_non_confirmed_composition then
+            context:refresh_non_confirmed_composition()
+        end
+    end
+end
+
 function M.init(env)
     load_runtime_config(env, true)
+    clear_control_state(env)
     local context = env and env.engine and env.engine.context
     if context then
         if context.commit_notifier and context.commit_notifier.connect then
             pcall(function()
                 env.commit_notifier = context.commit_notifier:connect(function()
                     clear_active_entry()
+                    clear_control_state(env)
                 end)
             end)
         end
         if context.update_notifier and context.update_notifier.connect then
             pcall(function()
                 env.update_notifier = context.update_notifier:connect(function(ctx)
-                    sync_active_with_context(ctx)
+                    sync_state_with_context(env, ctx)
                 end)
             end)
         end
@@ -883,6 +1353,7 @@ end
 
 function M.fini(env)
     clear_active_entry()
+    clear_control_state(env)
     if env then
         if env.commit_notifier then
             pcall(function() env.commit_notifier:disconnect() end)
@@ -896,91 +1367,116 @@ function M.fini(env)
 end
 
 function M.func(key, env)
-    if key:release() then
-        return kNoop
-    end
-
     local cfg = load_runtime_config(env, false)
     if not cfg.enabled then
-        return kNoop
-    end
-
-    if not is_trigger_key(key, cfg.trigger_key) then
+        clear_control_state(env)
         return kNoop
     end
 
     local context = env.engine and env.engine.context
-    if not context or not context:is_composing() then
-        clear_active_entry()
+    local ctrl_kc = get_control_keycode(key)
+    local is_release = key:release()
+
+    -- Non-Control keys always invalidate any in-progress single-tap Control candidate
+    if not ctrl_kc then
+        if env then
+            env._pending_control = nil
+        end
+        if is_release then
+            return kNoop
+        end
+        if env then
+            env._last_control_tap = nil
+        end
+
+        if cfg.polish_enabled and is_polish_trigger_key(key, cfg.polish_trigger_key) then
+            local _, seg, input_str, _, cand = get_eligible_scope(context)
+            if not seg then
+                if not context or not context:is_composing() then
+                    clear_active_entry()
+                end
+                return kNoop
+            end
+            handle_polish(env, cfg, context, seg, input_str, cand, false)
+            return kAccepted
+        end
         return kNoop
     end
 
-    if context:get_option("ascii_mode") then
+    -- Control_L / Control_R keydown
+    if not is_release then
+        if has_other_modifiers(key) then
+            clear_control_state(env)
+            return kNoop
+        end
+        if env._pending_control then
+            if env._pending_control.keycode ~= ctrl_kc then
+                clear_control_state(env)
+            end
+            return kNoop
+        end
+        local _, seg, input_str = get_eligible_scope(context)
+        if not seg then
+            env._pending_control = nil
+            return kNoop
+        end
+        env._pending_control = {
+            keycode = ctrl_kc,
+            down_ms = get_now_ms(env),
+            input = input_str,
+            seg_start = seg.start,
+            seg_end = seg._end,
+        }
         return kNoop
     end
 
-    local input_str = context.input or ""
-    if #input_str == 0 or input_str:sub(1, 1) == ";" then
+    -- Control_L / Control_R keyup
+    local pending = env._pending_control
+    env._pending_control = nil
+    if not pending or pending.keycode ~= ctrl_kc or has_other_modifiers(key) then
         return kNoop
     end
 
-    local comp = context.composition
-    if not comp or comp:empty() then
-        clear_active_entry()
+    local now_ms = get_now_ms(env)
+    local hold_ms = now_ms - pending.down_ms
+    local max_hold_ms = cfg.control_hold_max_ms or DEFAULT_CONTROL_HOLD_MAX_MS
+    if hold_ms < 0 or hold_ms > max_hold_ms then
+        env._last_control_tap = nil
         return kNoop
     end
 
-    local seg = comp:back()
-    if not seg then
-        return kNoop
-    end
-
-    if not seg:has_tag("abc")
-        or seg:has_tag("en_lookup")
-        or seg:has_tag("punct")
-        or seg:has_tag("radical_lookup")
-        or seg:has_tag("raw")
+    local comp, seg, input_str, seg_input, cand = get_eligible_scope(context)
+    if not seg
+        or input_str ~= pending.input
+        or seg.start ~= pending.seg_start
+        or seg._end ~= pending.seg_end
     then
+        env._last_control_tap = nil
         return kNoop
     end
 
-    local seg_input = input_str:sub(seg.start + 1, seg._end)
-    local seg_lower = seg_input:lower()
-    local input_lower = input_str:lower()
-    if (#seg_lower >= 3 and seg_lower:sub(1, 2) == "dh")
-        or (#input_lower >= 3 and input_lower:sub(1, 2) == "dh")
-    then
-        return kNoop
-    end
+    local prev_tap = env._last_control_tap
+    local window_ms = cfg.double_tap_window_ms or DEFAULT_DOUBLE_TAP_WINDOW_MS
+    local is_double_tap = prev_tap ~= nil
+        and prev_tap.input == input_str
+        and prev_tap.seg_start == seg.start
+        and prev_tap.seg_end == seg._end
+        and (now_ms - prev_tap.up_ms) >= 0
+        and (now_ms - prev_tap.up_ms) <= window_ms
 
-    local cand = context:get_selected_candidate()
-    if not cand and seg.get_selected_candidate then
-        cand = seg:get_selected_candidate()
-    end
-    if cand and (cand.type == "contact_phone" or cand.type == "contact_name" or cand.type == "en_raw") then
-        return kNoop
-    end
-
-    local raw_preedit = resolve_preedit_for_request(context, seg, cand, input_str)
-    local py_tokens = build_syllable_tokens(raw_preedit, seg_input)
-    if #py_tokens == 0 then
+    if is_double_tap and cfg.polish_enabled then
+        env._last_control_tap = nil
+        handle_polish(env, cfg, context, seg, input_str, cand, true)
         return kAccepted
     end
 
-    local ctx_text = extract_context_text(context, comp, seg)
-    local prompt = "<|ctx|>" .. ctx_text .. "<|scheme:quanpin|><|py|>" .. py_tokens .. "<|out|>"
-
-    local requester = env._request_fn or request_omlx
-    local ai_text = requester(cfg, prompt)
-    if ai_text and #ai_text > 0 then
-        set_active_entry(input_str, seg.start, seg._end, ai_text, raw_preedit, prompt)
-    else
-        clear_active_entry()
-    end
-
-    if context.refresh_non_confirmed_composition then
-        context:refresh_non_confirmed_composition()
-    end
+    handle_fix(env, cfg, context, comp, seg, input_str, seg_input, cand)
+    env._last_control_tap = {
+        up_ms = get_now_ms(env),
+        input = input_str,
+        seg_start = seg.start,
+        seg_end = seg._end,
+    }
     return kAccepted
 end
 
@@ -989,10 +1485,14 @@ M._json_encode = json_encode
 M._json_decode = json_decode
 M._build_syllable_tokens = build_syllable_tokens
 M._sanitize_completion = sanitize_completion
+M._sanitize_polish = sanitize_polish
+M._strip_paired_quotes = strip_paired_quotes
 M._is_loopback_endpoint = is_loopback_endpoint
 M._format_host_endpoint = format_host_endpoint
 M._load_runtime_config = load_runtime_config
 M._request_omlx = request_omlx
+M._request_polish = request_polish
+M._get_now_ms = get_now_ms
 M._clear_active_entry = clear_active_entry
 
 return M

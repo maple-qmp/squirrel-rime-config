@@ -1,8 +1,18 @@
--- 方案 2A：按需本地 AI 整句纠偏滤镜
--- 仅在当前未提交的同一次组词会话中通过 ai_fix_processor 触发并命中时，将 AI 候选置顶第 1 位（标记 ✦AI）、保留 preedit 并去重。
+-- 方案 2A：按需本地 AI 整句纠偏与润色滤镜
+-- 仅在当前未提交的同一次组词会话中通过 ai_fix_processor 触发并命中时，将纠偏/润色结果置顶第 1 位（标记 ✦AI / ✦润色）、保留 preedit 并去重。
 -- 未触发、输入变更或降级时零改动透传原候选。
 
 local ACTIVE_KEY = "__rime_ai_fix_active"
+
+local function build_ai_candidate(active, seg)
+    local cand_type = (type(active.cand_type) == "string" and #active.cand_type > 0)
+        and active.cand_type or "ai_fix"
+    local label = (type(active.label) == "string" and #active.label > 0)
+        and active.label or "✦AI"
+    local c_start = (type(active.cand_start) == "number") and active.cand_start or seg.start
+    local c_end = (type(active.cand_end) == "number") and active.cand_end or seg._end
+    return Candidate(cand_type, c_start, c_end, active.text, label)
+end
 
 local function ai_fix_filter(input, env)
     local active = _G[ACTIVE_KEY]
@@ -54,7 +64,7 @@ local function ai_fix_filter(input, env)
                 preedit = cand.preedit
                 active.preedit = preedit
             end
-            local ai_cand = Candidate("ai_fix", seg.start, seg._end, ai_text, "✦AI")
+            local ai_cand = build_ai_candidate(active, seg)
             if type(preedit) == "string" and #preedit > 0 then
                 ai_cand.preedit = preedit
             end
@@ -66,7 +76,7 @@ local function ai_fix_filter(input, env)
     end
 
     if not yielded_ai then
-        local ai_cand = Candidate("ai_fix", seg.start, seg._end, ai_text, "✦AI")
+        local ai_cand = build_ai_candidate(active, seg)
         if type(active.preedit) == "string" and #active.preedit > 0 then
             ai_cand.preedit = active.preedit
         end
