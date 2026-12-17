@@ -80,6 +80,8 @@ patch:
     reconvert_max_time: 3.5
     reconvert_max_tokens: 512
     reconvert_temperature: 0.1
+    # 原生思考开关：空 = 不下发 reasoning 参数（默认关，prompt 短 <think> 核对）；low/medium/high = 开原生思考（自动去掉正文 <think> 要求并抬高 max_tokens/超时下限）；none = 显式强制关
+    reconvert_reasoning_effort: ""
     # 5 风格候选润色：Control+Return 为主，Option+Return（Alt+Return）备用
     polish_enabled: true
     polish_trigger_key: Control+Return
@@ -90,6 +92,8 @@ patch:
     polish_max_time: 4.5
     polish_max_tokens: 768
     polish_temperature: 0.15
+    # 原生思考开关：同 reconvert_reasoning_effort，默认空 = 关
+    polish_reasoning_effort: ""
     # 仅当目标端点与 endpoint 同源（host:port 一致）时才继承 api_key，避免将 omlx 密钥发往 8080 等跨端口服务
     polish_send_auth: auto
   en_lookup:

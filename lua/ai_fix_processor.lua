@@ -38,6 +38,7 @@ local DEFAULT_RECONVERT_MODEL = ""
 local DEFAULT_RECONVERT_MAX_TIME = 3.5
 local DEFAULT_RECONVERT_MAX_TOKENS = 512
 local DEFAULT_RECONVERT_TEMPERATURE = 0.1
+local DEFAULT_RECONVERT_REASONING_EFFORT = "" -- 空 = 不下发 reasoning 参数（默认关，走 prompt 短 <think> 核对）
 local RECONVERT_MAX_CANDIDATES = 5
 local DEFAULT_RECONVERT_NO_ALT = "UNIMETYPE_NO_ALTERNATIVE"
 local DEFAULT_RECONVERT_NO_ALT_LABEL = "✦AI·无更多"
@@ -49,6 +50,7 @@ local DEFAULT_POLISH_MODEL = "codebuddy/deepseek-v4.1-flash"
 local DEFAULT_POLISH_MAX_TIME = 4.5
 local DEFAULT_POLISH_MAX_TOKENS = 768
 local DEFAULT_POLISH_TEMPERATURE = 0.15
+local DEFAULT_POLISH_REASONING_EFFORT = "" -- 空 = 不下发 reasoning 参数（默认关）
 local DEFAULT_POLISH_SEND_AUTH = "auto"
 
 local POLISH_ALT_DELIMITER = "<<<ALT>>>"
@@ -842,6 +844,7 @@ local function load_runtime_config(env, force)
         reconvert_max_time = DEFAULT_RECONVERT_MAX_TIME,
         reconvert_max_tokens = DEFAULT_RECONVERT_MAX_TOKENS,
         reconvert_temperature = DEFAULT_RECONVERT_TEMPERATURE,
+        reconvert_reasoning_effort = DEFAULT_RECONVERT_REASONING_EFFORT,
         reconvert_send_auth = nil,
         reconvert_system_prompt = DEFAULT_RECONVERT_SYSTEM_PROMPT,
         polish_enabled = true,
@@ -854,6 +857,7 @@ local function load_runtime_config(env, force)
         polish_max_time = DEFAULT_POLISH_MAX_TIME,
         polish_max_tokens = DEFAULT_POLISH_MAX_TOKENS,
         polish_temperature = DEFAULT_POLISH_TEMPERATURE,
+        polish_reasoning_effort = DEFAULT_POLISH_REASONING_EFFORT,
         polish_send_auth = DEFAULT_POLISH_SEND_AUTH,
         polish_system_prompt = DEFAULT_POLISH_SYSTEM_PROMPT,
     }
@@ -910,6 +914,7 @@ local function load_runtime_config(env, force)
             rc_auth = read_schema_bool(sc, "ai_fix/reconvert_send_auth")
         end
         if rc_auth ~= nil then cfg.reconvert_send_auth = rc_auth end
+        cfg.reconvert_reasoning_effort = read_schema_string(sc, "ai_fix/reconvert_reasoning_effort") or cfg.reconvert_reasoning_effort
         cfg.reconvert_system_prompt = read_schema_string(sc, "ai_fix/reconvert_system_prompt") or cfg.reconvert_system_prompt
 
         local p_enabled = read_schema_bool(sc, "ai_fix/polish_enabled")
@@ -929,6 +934,7 @@ local function load_runtime_config(env, force)
             p_auth = read_schema_bool(sc, "ai_fix/polish_send_auth")
         end
         if p_auth ~= nil then cfg.polish_send_auth = p_auth end
+        cfg.polish_reasoning_effort = read_schema_string(sc, "ai_fix/polish_reasoning_effort") or cfg.polish_reasoning_effort
         cfg.polish_system_prompt = read_schema_string(sc, "ai_fix/polish_system_prompt") or cfg.polish_system_prompt
     end
 
@@ -962,6 +968,8 @@ local function load_runtime_config(env, force)
     if env_rctemp and env_rctemp >= 0 then cfg.reconvert_temperature = env_rctemp end
     local env_rcauth = normalize_polish_send_auth(os.getenv("RIME_AI_FIX_RECONVERT_SEND_AUTH"))
     if env_rcauth ~= nil then cfg.reconvert_send_auth = env_rcauth end
+    local env_rcre = os.getenv("RIME_AI_FIX_RECONVERT_REASONING_EFFORT")
+    if env_rcre and #env_rcre > 0 then cfg.reconvert_reasoning_effort = env_rcre end
     local env_rcsp = os.getenv("RIME_AI_FIX_RECONVERT_SYSTEM_PROMPT")
     if env_rcsp and #env_rcsp > 0 then cfg.reconvert_system_prompt = env_rcsp end
 
@@ -983,6 +991,8 @@ local function load_runtime_config(env, force)
     if env_ptemp and env_ptemp >= 0 then cfg.polish_temperature = env_ptemp end
     local env_pauth = normalize_polish_send_auth(os.getenv("RIME_AI_FIX_POLISH_SEND_AUTH"))
     if env_pauth ~= nil then cfg.polish_send_auth = env_pauth end
+    local env_pre = os.getenv("RIME_AI_FIX_POLISH_REASONING_EFFORT")
+    if env_pre and #env_pre > 0 then cfg.polish_reasoning_effort = env_pre end
     local env_psp = os.getenv("RIME_AI_FIX_POLISH_SYSTEM_PROMPT")
     if env_psp and #env_psp > 0 then cfg.polish_system_prompt = env_psp end
 
@@ -1038,6 +1048,9 @@ local function load_runtime_config(env, force)
             if priv_rcauth ~= nil then
                 cfg.reconvert_send_auth = priv_rcauth
             end
+            if type(priv.reconvert_reasoning_effort) == "string" then
+                cfg.reconvert_reasoning_effort = priv.reconvert_reasoning_effort
+            end
             if type(priv.reconvert_system_prompt) == "string" and #priv.reconvert_system_prompt > 0 then
                 cfg.reconvert_system_prompt = priv.reconvert_system_prompt
             end
@@ -1073,6 +1086,9 @@ local function load_runtime_config(env, force)
             local priv_pauth = normalize_polish_send_auth(priv.polish_send_auth)
             if priv_pauth ~= nil then
                 cfg.polish_send_auth = priv_pauth
+            end
+            if type(priv.polish_reasoning_effort) == "string" then
+                cfg.polish_reasoning_effort = priv.polish_reasoning_effort
             end
             if type(priv.polish_system_prompt) == "string" and #priv.polish_system_prompt > 0 then
                 cfg.polish_system_prompt = priv.polish_system_prompt
@@ -2366,6 +2382,80 @@ local function sanitize_reconvert(raw_content, rejected_set, seg_input, rejected
     return results[1], nil
 end
 
+-- 原生思考开关：空 = 不下发 reasoning 参数（默认关，行为与旧版一致）；
+-- "none"/"off" = 显式下发 reasoning.effort=none 强制关（供默认开思考的模型）；
+-- "low"/"medium"/"high" 等 = 开原生思考。非法值按关处理。
+local function normalize_reasoning_effort(value)
+    if type(value) ~= "string" then
+        return ""
+    end
+    local v = trim(value):lower()
+    if v == "" or not v:match("^[a-z]+$") then
+        return ""
+    end
+    return v
+end
+
+local function reasoning_is_on(effort)
+    return effort ~= "" and effort ~= "none" and effort ~= "off"
+end
+
+-- 开原生思考时给 max_tokens / 超时设下限（只升不降，用户显式配置更大值时保留），
+-- 避免思考 token 吃光额度导致 finish_reason=length 整批作废。
+local function reasoning_budget_floor(effort)
+    if effort == "low" then
+        return 1024, 6
+    elseif effort == "medium" then
+        return 2048, 8
+    elseif reasoning_is_on(effort) then
+        return 4096, 12
+    end
+    return 0, 0
+end
+
+-- 开原生思考时，默认 prompt 改为不在正文写 <think>（思考走模型原生通道）；
+-- 用户自定义 reconvert_system_prompt 时原样尊重，不做变换。
+local function build_reconvert_system_prompt(cfg)
+    local base = (cfg and cfg.reconvert_system_prompt) or DEFAULT_RECONVERT_SYSTEM_PROMPT
+    local effort = normalize_reasoning_effort(cfg and cfg.reconvert_reasoning_effort)
+    if not reasoning_is_on(effort) or base ~= DEFAULT_RECONVERT_SYSTEM_PROMPT then
+        return base
+    end
+    local out = base
+    out = out:gsub("先用 1%-2 句简短 `<think>%.%.%.</think>` 完成核对：",
+        "先在原生思考中完成核对（思考内容不要出现在正文）：")
+    out = out:gsub("`<think>` 里枚举到的未排除候选", "思考中枚举到的未排除候选")
+    out = out:gsub("紧接着在 `</think>` 后输出候选：",
+        "核对完成后直接输出候选，正文不要出现思考过程或 `<think>` 标签：")
+    out = out:gsub("<think>.-</think>", "")
+    return out
+end
+
+local function build_reconvert_payload(cfg, model, seg_input, ctx_text, pinyin_clue, rejected_list)
+    local temp = (type(cfg.reconvert_temperature) == "number" and cfg.reconvert_temperature >= 0)
+        and cfg.reconvert_temperature or DEFAULT_RECONVERT_TEMPERATURE
+    local effort = normalize_reasoning_effort(cfg.reconvert_reasoning_effort)
+    local max_tokens = cfg.reconvert_max_tokens or DEFAULT_RECONVERT_MAX_TOKENS
+    local token_floor = reasoning_budget_floor(effort)
+    if max_tokens < token_floor then
+        max_tokens = token_floor
+    end
+    local payload = {
+        model = model,
+        messages = {
+            { role = "system", content = build_reconvert_system_prompt(cfg) },
+            { role = "user", content = build_reconvert_user_message(seg_input, ctx_text, pinyin_clue, rejected_list) },
+        },
+        max_tokens = max_tokens,
+        temperature = temp,
+        stream = false,
+    }
+    if effort ~= "" then
+        payload.reasoning = { effort = (effort == "off") and "none" or effort }
+    end
+    return payload
+end
+
 local function request_reconvert_batch(cfg, seg_input, ctx_text, pinyin_clue, rejected_list, rejected_set)
     if not cfg or cfg.reconvert_enabled == false then
         return nil, "reconvert disabled"
@@ -2385,21 +2475,14 @@ local function request_reconvert_batch(cfg, seg_input, ctx_text, pinyin_clue, re
     end
 
     local api_key = resolve_reconvert_api_key(cfg)
-    local temp = (type(cfg.reconvert_temperature) == "number" and cfg.reconvert_temperature >= 0)
-        and cfg.reconvert_temperature or DEFAULT_RECONVERT_TEMPERATURE
-    local payload = json_encode({
-        model = model,
-        messages = {
-            { role = "system", content = cfg.reconvert_system_prompt or DEFAULT_RECONVERT_SYSTEM_PROMPT },
-            { role = "user", content = build_reconvert_user_message(seg_input, ctx_text, pinyin_clue, rejected_list) },
-        },
-        max_tokens = cfg.reconvert_max_tokens or DEFAULT_RECONVERT_MAX_TOKENS,
-        temperature = temp,
-        stream = false,
-    })
+    local payload = json_encode(build_reconvert_payload(cfg, model, seg_input, ctx_text, pinyin_clue, rejected_list))
 
     local connect_to = cfg.reconvert_connect_timeout or cfg.polish_connect_timeout or cfg.connect_timeout
     local max_t = cfg.reconvert_max_time or DEFAULT_RECONVERT_MAX_TIME
+    local _, time_floor = reasoning_budget_floor(normalize_reasoning_effort(cfg.reconvert_reasoning_effort))
+    if max_t < time_floor then
+        max_t = time_floor
+    end
     local parsed, err = curl_post_json(endpoint, payload, api_key, connect_to, max_t)
     if not parsed then
         return nil, err
@@ -2440,6 +2523,32 @@ local function build_polish_user_message(source_text, ctx_text, pinyin_text, is_
     return table.concat(parts, "\n\n")
 end
 
+local function build_polish_payload(cfg, model, source_text, ctx_text, pinyin_text, polish_opts)
+    local temp = (type(cfg.polish_temperature) == "number" and cfg.polish_temperature >= 0)
+        and cfg.polish_temperature or DEFAULT_POLISH_TEMPERATURE
+    local is_partial = type(polish_opts) == "table" and polish_opts.is_partial == true
+    local effort = normalize_reasoning_effort(cfg.polish_reasoning_effort)
+    local max_tokens = cfg.polish_max_tokens or DEFAULT_POLISH_MAX_TOKENS
+    local token_floor = reasoning_budget_floor(effort)
+    if max_tokens < token_floor then
+        max_tokens = token_floor
+    end
+    local payload = {
+        model = model,
+        messages = {
+            { role = "system", content = cfg.polish_system_prompt or DEFAULT_POLISH_SYSTEM_PROMPT },
+            { role = "user", content = build_polish_user_message(source_text, ctx_text, pinyin_text, is_partial) },
+        },
+        max_tokens = max_tokens,
+        temperature = temp,
+        stream = false,
+    }
+    if effort ~= "" then
+        payload.reasoning = { effort = (effort == "off") and "none" or effort }
+    end
+    return payload
+end
+
 local function request_polish(cfg, source_text, ctx_text, pinyin_text, polish_opts)
     if not cfg or not cfg.polish_enabled then
         return nil, "polish disabled"
@@ -2456,23 +2565,14 @@ local function request_polish(cfg, source_text, ctx_text, pinyin_text, polish_op
     end
 
     local api_key = resolve_polish_api_key(cfg)
-    local temp = (type(cfg.polish_temperature) == "number" and cfg.polish_temperature >= 0)
-        and cfg.polish_temperature or DEFAULT_POLISH_TEMPERATURE
-    local is_partial = type(polish_opts) == "table" and polish_opts.is_partial == true
-
-    local payload = json_encode({
-        model = model,
-        messages = {
-            { role = "system", content = cfg.polish_system_prompt or DEFAULT_POLISH_SYSTEM_PROMPT },
-            { role = "user", content = build_polish_user_message(source_text, ctx_text, pinyin_text, is_partial) },
-        },
-        max_tokens = cfg.polish_max_tokens or DEFAULT_POLISH_MAX_TOKENS,
-        temperature = temp,
-        stream = false,
-    })
+    local payload = json_encode(build_polish_payload(cfg, model, source_text, ctx_text, pinyin_text, polish_opts))
 
     local connect_to = cfg.polish_connect_timeout or cfg.connect_timeout
     local max_t = cfg.polish_max_time or DEFAULT_POLISH_MAX_TIME
+    local _, polish_time_floor = reasoning_budget_floor(normalize_reasoning_effort(cfg.polish_reasoning_effort))
+    if max_t < polish_time_floor then
+        max_t = polish_time_floor
+    end
     local parsed, err = curl_post_json(cfg.polish_endpoint, payload, api_key, connect_to, max_t)
     if not parsed then
         return nil, err
@@ -3491,6 +3591,10 @@ M._request_reconvert_batch = request_reconvert_batch
 M._handle_reconvert = handle_reconvert
 M._collect_visible_candidates_to_rejected = collect_visible_candidates_to_rejected
 M._is_initials_like_input = is_initials_like_input
+M._normalize_reasoning_effort = normalize_reasoning_effort
+M._build_reconvert_system_prompt = build_reconvert_system_prompt
+M._build_reconvert_payload = build_reconvert_payload
+M._build_polish_payload = build_polish_payload
 M._request_polish = request_polish
 M._get_now_ms = get_now_ms
 M._M1_PY_VOCAB = M1_PY_VOCAB
