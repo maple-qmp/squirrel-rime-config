@@ -71,7 +71,7 @@ local DEFAULT_RECONVERT_SYSTEM_PROMPT = [[# 中文/中英混输拼音输入法�
 1. 判断 `REJECTED_CONVERSIONS_JSON` 是否为空或仅包含生硬错转的坏候选（例如中文音节错切导致语意不通、或把英文单词强行音译成汉字）：
    - 若尚未出现自然通顺的正确转换，甩开排除项中的错误用字，按 `<unimetype_target>` 独立切分中英文边界，结合整句场景语境（例如出行/值机/登机语境、办公/技术语境）还原为高频自然的中文与规范英文（合理空格、常用连字符如 `check-in`、常见缩写大写如 `PDF`/`API`/`PR`/`URL`）；
    - 若排除项已包含通顺候选，仅考虑是否还存在其他**严格同音且词序不变**的高频自然读法（如常见同音词、合理人称代词 他/她、另一种合法拼音切分如 `xian` 切为 `xi'an`）；人称代词、虚词的生硬替换不算新读法。
-   - **首字母简拼**：若 target 无法切成完整拼音音节、或明显是每字母对应一字的简拼（如 `jl`、`bjdx`），按每个字母对应一个汉字音节的首字母枚举高频词，候选字数与字母数对应，结合上文语境排序（如 `jl` -> 经历/经理/精力/敬礼，`bjdx` -> 北京大学）；`zh`/`ch`/`sh` 在简拼中通常只写 `z`/`c`/`s`，target 含 `h` 时结合字数判断是声母一部分还是下一字首字母。全拼与首字母混合时（如 `jingl`），完整音节部分严格同音、单个字母部分按首字母补全（如 `jingl` -> 经历/经理/敬礼）。但 target 本身是完整拼音时优先严格同音，严禁擅自降格为简拼扩散到其他首字母词（如 `gongshi` 不得输出仅首字母相同的词）。
+   - **首字母简拼**：若 target 无法切成完整拼音音节、或明显是每字母对应一字的简拼（如 `jl`、`bjdx`），按每个字母对应一个汉字音节的首字母枚举高频词，候选字数与字母数对应，结合上文语境排序（如 `jl` -> 经历/经理/精力/敬礼，`bjdx` -> 北京大学）；`zh`/`ch`/`sh` 在简拼中通常只写 `z`/`c`/`s`，target 含 `h` 时结合字数判断是声母一部分还是下一字首字母。全拼与首字母混合时（如 `jingl`），完整音节部分严格同音、单个字母部分按首字母补全（如 `jingl` -> 经历/经理/敬礼）。但 target 本身是完整拼音时优先严格同音，严禁擅自降格为简拼扩散到其他首字母词（如 `gongshi` 不得输出仅首字母相同的词）。首字母简拼的候选空间很大：只要还有未被排除的高频自然词，就必须输出满 5 个；`<think>` 里枚举到的未排除候选必须全部出现在输出中，严禁想到了却只输出其中一部分。简拼只有在确实再无未排除高频词时才可少于 5 个或输出 `UNIMETYPE_NO_ALTERNATIVE`。
 2. 将每个候选去掉空格、连字符、标点和英文大小写后，与 `REJECTED_CONVERSIONS_JSON` 及彼此逐项对比，去掉重复与仅格式不同的变体；若一个都不剩，则决定输出 `UNIMETYPE_NO_ALTERNATIVE`。
 
 紧接着在 `</think>` 后输出候选：多个候选之间用 `<<<ALT>>>` 分隔（例如 `候选一<<<ALT>>>候选二`），只有 1 个时直接输出该候选、无需分隔符；无候选时只输出 `UNIMETYPE_NO_ALTERNATIVE`。禁止序号、引号、标签、解释或空槽位，最多 5 个。
@@ -2820,10 +2820,58 @@ local function build_no_more_candidates(active)
     return candidates
 end
 
+-- 判断输入是否为首字母简拼（ss / jl / bjdx）或全拼+尾首字母混合（jingl）：
+-- 无法切成完整拼音音节，且要么全是辅音字母，要么去掉末尾单个辅音后可完整切分。
+local function can_segment_full_pinyin(s)
+    local n = #s
+    local reachable = { [0] = true }
+    for i = 0, n - 1 do
+        if reachable[i] then
+            local single = s:sub(i + 1, i + 1)
+            if single == "a" or single == "e" or single == "o" then
+                reachable[i + 1] = true
+            end
+            for l = 2, math.min(6, n - i) do
+                if M1_MULTI_SYLLABLES[normalize_syllable(s:sub(i + 1, i + l))] then
+                    reachable[i + l] = true
+                end
+            end
+        end
+    end
+    return reachable[n] == true
+end
+
+local function is_initials_like_input(seg_input)
+    if type(seg_input) ~= "string" then
+        return false
+    end
+    local s = seg_input:lower():gsub("[%s']", "")
+    if #s < 2 or #s > 10 or not s:match("^[a-z]+$") then
+        return false
+    end
+    if can_segment_full_pinyin(s) then
+        return false
+    end
+    if s:match("^[bcdfghjklmnpqrstwxyz]+$") then
+        return true
+    end
+    local last = s:sub(-1)
+    if last:match("^[bcdfghjklmnpqrstwxyz]$") and can_segment_full_pinyin(s:sub(1, -2)) then
+        return true
+    end
+    return false
+end
+
 -- 批量返回不足上限即视为模型已枚举完毕：标记耗尽，后续单按不再请求下一批，
 -- 只把当前整批首个改标 ✦AI·无更多（见 handle_reconvert 的 exhausted 分支）。
 -- 只有返回满 RECONVERT_MAX_CANDIDATES 个时，才允许再按一次请求下一批。
-local function mark_session_exhausted_if_partial_batch(session, texts)
+-- 例外：首字母简拼的候选空间很大，返回不足 5 个只是抽样未枚举完
+-- （如 ss 只回 3 个），不标记耗尽，允许继续单按请求下一批，
+-- 直到模型明确返回 UNIMETYPE_NO_ALTERNATIVE。
+local function mark_session_exhausted_if_partial_batch(session, texts, seg_input)
+    if is_initials_like_input(seg_input) then
+        return
+    end
     if session and type(texts) == "table" and #texts > 0 and #texts < RECONVERT_MAX_CANDIDATES then
         session.exhausted = true
     end
@@ -2852,7 +2900,7 @@ local function handle_fix(env, cfg, context, comp, seg, input_str, seg_input, ca
         local rc_result = rc_requester(cfg, seg_input, ctx_text, seg_input, session.rejected, session.rejected_set)
         local rc_texts = normalize_reconvert_batch_result(rc_result, seg_input, session)
         if #rc_texts > 0 then
-            mark_session_exhausted_if_partial_batch(session, rc_texts)
+            mark_session_exhausted_if_partial_batch(session, rc_texts, seg_input)
             for _, rc_text in ipairs(rc_texts) do
                 add_rejected_candidate(session, rc_text)
             end
@@ -2995,7 +3043,7 @@ local function handle_reconvert(env, cfg, context, comp, seg, input_str, seg_inp
     end
 
     if #new_texts > 0 then
-        mark_session_exhausted_if_partial_batch(session, new_texts)
+        mark_session_exhausted_if_partial_batch(session, new_texts, seg_input)
         for _, new_text in ipairs(new_texts) do
             add_rejected_candidate(session, new_text)
         end
@@ -3442,6 +3490,7 @@ M._request_reconvert = request_reconvert
 M._request_reconvert_batch = request_reconvert_batch
 M._handle_reconvert = handle_reconvert
 M._collect_visible_candidates_to_rejected = collect_visible_candidates_to_rejected
+M._is_initials_like_input = is_initials_like_input
 M._request_polish = request_polish
 M._get_now_ms = get_now_ms
 M._M1_PY_VOCAB = M1_PY_VOCAB
