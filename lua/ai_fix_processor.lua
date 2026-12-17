@@ -1,7 +1,7 @@
 -- 方案 2A：按需本地 AI 渐进式纠偏与 5 风格润色处理器（omlx + NexIME M1 + OpenAI 兼容 8080 换候选/润色）
 -- 纠偏与换候选：左/右 Control 纯单按松开（带防误触组合键与长按阈值保护，仅在 abc 中文组词态触发）
 --   - 第 1 次单按：调用本机 omlx + NexIME M1 快速纠偏（✦AI）
---   - 同段第 2+ 次单按：调用 127.0.0.1:8080，携带 REJECTED_CONVERSIONS_JSON 黑名单一次批量返回 1-5 个转换结果（✦AI·换，最多 5 个、不强凑）
+--   - 同段第 2+ 次单按：调用 127.0.0.1:8080，携带 REJECTED_CONVERSIONS_JSON 黑名单一次批量返回 1-5 个转换结果（✦AI·换，最多 5 个、不强凑；不足 5 个即视为枚举完毕，后续不再请求）
 -- 5 风格润色：Control+Return（主）或 Option+Return / Alt+Return（备用），单轮 <<<ALT>>> 返回 5 种风格候选
 -- 仅请求本机回环地址（127.0.0.1 / localhost / [::1]），不落盘输入明文，异常或超时静默降级。
 
@@ -2781,6 +2781,15 @@ local function build_no_more_candidates(active)
     return candidates
 end
 
+-- 批量返回不足上限即视为模型已枚举完毕：标记耗尽，后续单按不再请求下一批，
+-- 只把当前整批首个改标 ✦AI·无更多（见 handle_reconvert 的 exhausted 分支）。
+-- 只有返回满 RECONVERT_MAX_CANDIDATES 个时，才允许再按一次请求下一批。
+local function mark_session_exhausted_if_partial_batch(session, texts)
+    if session and type(texts) == "table" and #texts > 0 and #texts < RECONVERT_MAX_CANDIDATES then
+        session.exhausted = true
+    end
+end
+
 local function handle_fix(env, cfg, context, comp, seg, input_str, seg_input, cand)
     local original_top, original_covers = get_original_top_candidate(seg, cand)
     local session = {
@@ -2803,6 +2812,7 @@ local function handle_fix(env, cfg, context, comp, seg, input_str, seg_input, ca
         local rc_result = rc_requester(cfg, seg_input, ctx_text, seg_input, session.rejected, session.rejected_set)
         local rc_texts = normalize_reconvert_batch_result(rc_result, seg_input, session)
         if #rc_texts > 0 then
+            mark_session_exhausted_if_partial_batch(session, rc_texts)
             for _, rc_text in ipairs(rc_texts) do
                 add_rejected_candidate(session, rc_text)
             end
@@ -2849,10 +2859,9 @@ local function handle_fix(env, cfg, context, comp, seg, input_str, seg_input, ca
 end
 
 local function handle_reconvert(env, cfg, context, comp, seg, input_str, seg_input, cand, session)
-    if not session or session.exhausted == true then
+    if not session then
         return
     end
-    add_rejected_candidate(session, session.original_top, session.original_top_partial == true)
     local active = get_active_entry()
     local active_matches = active
         and active.input == input_str
@@ -2861,6 +2870,28 @@ local function handle_reconvert(env, cfg, context, comp, seg, input_str, seg_inp
         and active.kind ~= "polish"
         and type(active.text) == "string"
         and #active.text > 0
+    if session.exhausted == true then
+        -- 已耗尽（上一批不足 5 个或模型明确无更多）：不再请求，
+        -- 仅首次把当前整批首个改标 ✦AI·无更多，之后重复单按无操作。
+        if active_matches and active.label ~= DEFAULT_RECONVERT_NO_ALT_LABEL then
+            set_active_candidates(
+                input_str,
+                seg.start,
+                seg._end,
+                build_no_more_candidates(active),
+                active.preedit or seg_input,
+                seg_input,
+                "reconvert",
+                active.cand_start or seg.start,
+                active.cand_end or seg._end
+            )
+            if context.refresh_non_confirmed_composition then
+                context:refresh_non_confirmed_composition()
+            end
+        end
+        return
+    end
+    add_rejected_candidate(session, session.original_top, session.original_top_partial == true)
     if active_matches then
         add_active_candidates_to_rejected(session, active)
     end
@@ -2923,6 +2954,7 @@ local function handle_reconvert(env, cfg, context, comp, seg, input_str, seg_inp
     end
 
     if #new_texts > 0 then
+        mark_session_exhausted_if_partial_batch(session, new_texts)
         for _, new_text in ipairs(new_texts) do
             add_rejected_candidate(session, new_text)
         end
