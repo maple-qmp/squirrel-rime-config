@@ -77,7 +77,7 @@ patch:
     reconvert_enabled: true
     reconvert_endpoint: http://127.0.0.1:8080/v1/chat/completions
     reconvert_model: codebuddy/deepseek-v4.1-flash
-    reconvert_max_time: 3.5
+    reconvert_max_time: 8
     reconvert_max_tokens: 512
     reconvert_temperature: 0.1
     # 原生思考开关：空 = 不下发 reasoning 参数（默认关，prompt 短 <think> 核对）；low/medium/high = 开原生思考（自动去掉正文 <think> 要求并抬高 max_tokens/超时下限）；none = 显式强制关
@@ -89,7 +89,7 @@ patch:
     polish_endpoint: http://127.0.0.1:8080/v1/chat/completions
     # codebuddy/deepseek-v4.1-flash 为非思考低延迟模型，确保单轮 5 风格 <<<ALT>>> 稳定输出且零超时
     polish_model: codebuddy/deepseek-v4.1-flash
-    polish_max_time: 4.5
+    polish_max_time: 10
     polish_max_tokens: 768
     polish_temperature: 0.15
     # 原生思考开关：同 reconvert_reasoning_effort，默认空 = 关

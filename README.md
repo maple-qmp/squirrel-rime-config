@@ -100,7 +100,7 @@ alias rime-sync-contacts="$HOME/Library/Rime/sync_contacts_private.swift"
   brew services start jundot/omlx/omlx
   brew services stop jundot/omlx/omlx
   ```
-- **本地鉴权与配置（不入库）**：配置优先级为 `~/Library/Rime/ai_fix_private.json`（`0600`）> 环境变量 `RIME_AI_FIX_*` > `rime_ice.custom.yaml`（`ai_fix` 非敏感默认配置：纠偏默认 `http://127.0.0.1:18088/v1/completions` / `nexime-qwen3-0.6b-M1-4scheme-5pct-q8_0-mlx`，换候选默认 `http://127.0.0.1:8080/v1/chat/completions` / `codebuddy/deepseek-v4.1-flash`、`reconvert_max_time: 3.5`、`reconvert_max_tokens: 512`、`reconvert_temperature: 0.1`，5 风格润色默认 `Control+Return` + `Alt+Return`、`polish_max_time: 4.5`、`polish_max_tokens: 768`、`polish_temperature: 0.15`、`polish_send_auth: auto`）> `~/.omlx/settings.json`。API Key 仅保存在本机 `~/Library/Rime/ai_fix_private.json`，严禁写入仓库；如需填写密钥或覆盖默认端点/模型，可在本地创建 `~/Library/Rime/ai_fix_private.json` 并执行 `chmod 600 ~/Library/Rime/ai_fix_private.json`：
+- **本地鉴权与配置（不入库）**：配置优先级为 `~/Library/Rime/ai_fix_private.json`（`0600`）> 环境变量 `RIME_AI_FIX_*` > `rime_ice.custom.yaml`（`ai_fix` 非敏感默认配置：纠偏默认 `http://127.0.0.1:18088/v1/completions` / `nexime-qwen3-0.6b-M1-4scheme-5pct-q8_0-mlx`，换候选默认 `http://127.0.0.1:8080/v1/chat/completions` / `codebuddy/deepseek-v4.1-flash`、`reconvert_max_time: 8`、`reconvert_max_tokens: 512`、`reconvert_temperature: 0.1`，5 风格润色默认 `Control+Return` + `Alt+Return`、`polish_max_time: 10`、`polish_max_tokens: 768`、`polish_temperature: 0.15`、`polish_send_auth: auto`）> `~/.omlx/settings.json`。API Key 仅保存在本机 `~/Library/Rime/ai_fix_private.json`，严禁写入仓库；如需填写密钥或覆盖默认端点/模型，可在本地创建 `~/Library/Rime/ai_fix_private.json` 并执行 `chmod 600 ~/Library/Rime/ai_fix_private.json`：
   ```json
   {
     "endpoint": "http://127.0.0.1:18088/v1/completions",
@@ -110,7 +110,7 @@ alias rime-sync-contacts="$HOME/Library/Rime/sync_contacts_private.swift"
     "reconvert_enabled": true,
     "reconvert_endpoint": "http://127.0.0.1:8080/v1/chat/completions",
     "reconvert_model": "codebuddy/deepseek-v4.1-flash",
-    "reconvert_max_time": 3.5,
+    "reconvert_max_time": 8,
     "reconvert_max_tokens": 512,
     "reconvert_temperature": 0.1,
     "reconvert_reasoning_effort": "",
@@ -121,7 +121,7 @@ alias rime-sync-contacts="$HOME/Library/Rime/sync_contacts_private.swift"
     "polish_model": "codebuddy/deepseek-v4.1-flash",
     "polish_api_key": "<OPTIONAL_POLISH_API_KEY>",
     "polish_send_auth": "auto",
-    "polish_max_time": 4.5,
+    "polish_max_time": 10,
     "polish_max_tokens": 768,
     "polish_temperature": 0.15,
     "polish_reasoning_effort": ""
