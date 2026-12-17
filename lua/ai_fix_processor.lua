@@ -2403,7 +2403,7 @@ end
 -- 开原生思考时给 max_tokens / 超时设下限（只升不降，用户显式配置更大值时保留），
 -- 避免思考 token 吃光额度导致 finish_reason=length 整批作废。
 local function reasoning_budget_floor(effort)
-    if effort == "low" then
+    if effort == "low" or effort == "minimal" then
         return 1024, 6
     elseif effort == "medium" then
         return 2048, 8
