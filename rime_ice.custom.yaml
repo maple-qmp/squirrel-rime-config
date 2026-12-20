@@ -73,13 +73,15 @@ patch:
     max_time: 0.5
     max_tokens: 32
     control_hold_max_ms: 500
-    # 第 2+ 次单按 Control 升级调用本机 8080 换一个转换结果（REJECTED_CONVERSIONS_JSON 单轮黑名单，语义通顺优先；无其他合理候选时返回 UNIMETYPE_NO_ALTERNATIVE 并提示 ✦AI·无更多）
+    # 第 2+ 次单按 Control 升级调用本机 8080 一次批量返回 1-5 个转换结果（最多 5 个、不强凑，<<<ALT>>> 分隔；REJECTED_CONVERSIONS_JSON 黑名单排除已展示整批，语义通顺优先；返回不足 5 个即视为枚举完毕、后续不再请求，无其他合理候选时返回 UNIMETYPE_NO_ALTERNATIVE，均提示 ✦AI·无更多）
     reconvert_enabled: true
     reconvert_endpoint: http://127.0.0.1:8080/v1/chat/completions
     reconvert_model: codebuddy/deepseek-v4.1-flash
-    reconvert_max_time: 3.5
-    reconvert_max_tokens: 256
+    reconvert_max_time: 8
+    reconvert_max_tokens: 512
     reconvert_temperature: 0.1
+    # 原生思考开关：空 = 不下发 reasoning 参数（默认关，prompt 短 <think> 核对）；low/medium/high = 开原生思考（自动去掉正文 <think> 要求并抬高 max_tokens/超时下限）；none = 显式强制关
+    reconvert_reasoning_effort: ""
     # 5 风格候选润色：Control+Return 为主，Option+Return（Alt+Return）备用
     polish_enabled: true
     polish_trigger_key: Control+Return
@@ -87,9 +89,11 @@ patch:
     polish_endpoint: http://127.0.0.1:8080/v1/chat/completions
     # codebuddy/deepseek-v4.1-flash 为非思考低延迟模型，确保单轮 5 风格 <<<ALT>>> 稳定输出且零超时
     polish_model: codebuddy/deepseek-v4.1-flash
-    polish_max_time: 4.5
+    polish_max_time: 10
     polish_max_tokens: 768
     polish_temperature: 0.15
+    # 原生思考开关：同 reconvert_reasoning_effort，默认空 = 关
+    polish_reasoning_effort: ""
     # 仅当目标端点与 endpoint 同源（host:port 一致）时才继承 api_key，避免将 omlx 密钥发往 8080 等跨端口服务
     polish_send_auth: auto
   en_lookup:
