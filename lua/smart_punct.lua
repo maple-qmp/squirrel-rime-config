@@ -1,4 +1,4 @@
--- 根据会话前文自动判断句号（"." vs "。"）与斜杠（"/" vs "、"），并支持 AI 斜杠命令实时直通
+-- 根据会话前文自动判断句号（"." vs "。"）、斜杠（"/" vs "、"）与冒号（":" vs "："），并支持 AI 斜杠命令实时直通
 -- 只读 context.commit_history，不修改或清空引擎自身的 commit_history
 
 local M = {}
@@ -95,6 +95,19 @@ local SPECIAL_SLASH_TAGS = {
     "number",
     "gregorian_to_lunar",
     "underscore",
+}
+
+local SPECIAL_COLON_TAGS = {
+    "url",
+    "calculator",
+    "email",
+    "punct",
+    "radical_lookup",
+    "unicode",
+    "number",
+    "gregorian_to_lunar",
+    "underscore",
+    "en_lookup",
 }
 
 local function utf8_char_len(text, i, n)
@@ -330,6 +343,36 @@ local function is_cn_dunhao_trigger(ch)
         or cp == 0x3007
 end
 
+local CN_COLON_EXTRA_PUNCT = {
+    ["，"] = true,
+    ["。"] = true,
+    ["、"] = true,
+    ["；"] = true,
+    ["："] = true,
+    ["？"] = true,
+    ["！"] = true,
+    ["…"] = true,
+    ["—"] = true,
+    ["～"] = true,
+    ["·"] = true,
+    ["《"] = true,
+    ["〈"] = true,
+    ["“"] = true,
+    ["‘"] = true,
+    ["（"] = true,
+    ["【"] = true,
+    ["「"] = true,
+    ["『"] = true,
+    ["〔"] = true,
+}
+
+local function is_cn_colon_trigger(ch)
+    if not ch then
+        return false
+    end
+    return is_cn_dunhao_trigger(ch) or CN_COLON_EXTRA_PUNCT[ch] == true
+end
+
 local SLASH_CMD_BOUNDARY_CHARS = {
     [" "] = true,
     ["\t"] = true,
@@ -389,7 +432,7 @@ local function is_slash_cmd_continue_keycode(kc)
     return SLASH_CMD_EXTRA_BYTES[kc] == true
 end
 
-local function has_special_slash_tag(context)
+local function has_any_tag(context, tags)
     local comp = context.composition
     if not comp or comp:empty() then
         return false
@@ -398,12 +441,20 @@ local function has_special_slash_tag(context)
     if not seg then
         return false
     end
-    for i = 1, #SPECIAL_SLASH_TAGS do
-        if seg:has_tag(SPECIAL_SLASH_TAGS[i]) then
+    for i = 1, #tags do
+        if seg:has_tag(tags[i]) then
             return true
         end
     end
     return false
+end
+
+local function has_special_slash_tag(context)
+    return has_any_tag(context, SPECIAL_SLASH_TAGS)
+end
+
+local function has_special_colon_tag(context)
+    return has_any_tag(context, SPECIAL_COLON_TAGS)
 end
 
 local function clear_flip_flags(env)
@@ -452,6 +503,25 @@ function M.func(key, env)
                 engine:commit_text("、")
             else
                 engine:commit_text("/")
+            end
+            sync_from_history(env, context)
+            return kAccepted
+        elseif repr == "colon"
+            and not (key:ctrl() or key:alt() or key:super())
+            and not (context:get_option("ascii_mode") or context:get_option("ascii_punct") or context:get_option("full_shape"))
+            and not has_special_colon_tag(context)
+        then
+            local preview = context:get_commit_text()
+            local tail = last_utf8_char(preview)
+            context:commit()
+            if tail == nil then
+                sync_from_history(env, context)
+                tail = env.recent_chars[#env.recent_chars]
+            end
+            if is_cn_colon_trigger(tail) then
+                engine:commit_text("：")
+            else
+                engine:commit_text(":")
             end
             sync_from_history(env, context)
             return kAccepted
@@ -577,6 +647,18 @@ function M.func(key, env)
             append_utf8_chars(env.recent_chars, "/", MAX_CHARS)
         end
         return kRejected
+    end
+
+    if repr == "colon" then
+        clear_flip_flags(env)
+        local last_ch = env.recent_chars[#env.recent_chars]
+        if is_cn_colon_trigger(last_ch) then
+            engine:commit_text("：")
+        else
+            engine:commit_text(":")
+        end
+        sync_from_history(env, context)
+        return kAccepted
     end
 
     clear_flip_flags(env)
