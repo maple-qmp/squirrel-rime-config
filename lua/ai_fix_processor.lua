@@ -1,6 +1,7 @@
 -- 方案 2A：按需本地 AI 渐进式纠偏与 5 风格润色处理器（omlx + NexIME M1 + OpenAI 兼容 8080 换候选/润色）
 -- 纠偏与换候选：左/右 Control 纯单按松开（带防误触组合键与长按阈值保护，仅在 abc 中文组词态触发）
---   - 第 1 次单按：调用本机 omlx + NexIME M1 快速纠偏（✦AI）
+--   - 第 1 次单按：调用本机 omlx + NexIME M1 快速纠偏（✦AI）；可用 first_fix_enabled=false 关闭本地模型，
+--     关闭后第 1 次单按直接走 reconvert_model 换候选路径
 --   - 同段第 2+ 次单按：调用 127.0.0.1:8080，携带 REJECTED_CONVERSIONS_JSON 黑名单一次批量返回 1-5 个转换结果（✦AI·换，最多 5 个、不强凑；不足 5 个即视为枚举完毕，后续不再请求）
 -- 5 风格润色：Control+Return（主）或 Option+Return / Alt+Return（备用），单轮 <<<ALT>>> 返回 5 种风格候选
 -- 仅请求本机回环地址（127.0.0.1 / localhost / [::1]），不落盘输入明文，异常或超时静默降级。
@@ -32,6 +33,7 @@ local DEFAULT_MAX_TIME = 0.5
 local DEFAULT_MAX_TOKENS = 32
 local DEFAULT_CONTROL_HOLD_MAX_MS = 500
 
+local DEFAULT_FIRST_FIX_ENABLED = true
 local DEFAULT_RECONVERT_ENABLED = true
 local DEFAULT_RECONVERT_ENDPOINT = ""
 local DEFAULT_RECONVERT_MODEL = ""
@@ -828,6 +830,7 @@ local function load_runtime_config(env, force)
 
     local cfg = {
         enabled = true,
+        first_fix_enabled = DEFAULT_FIRST_FIX_ENABLED,
         endpoint = DEFAULT_ENDPOINT,
         model = DEFAULT_MODEL,
         scheme = DEFAULT_SCHEME,
@@ -890,6 +893,8 @@ local function load_runtime_config(env, force)
         local sc = env.engine.schema.config
         local enabled = read_schema_bool(sc, "ai_fix/enabled")
         if enabled ~= nil then cfg.enabled = enabled end
+        local ff_enabled = read_schema_bool(sc, "ai_fix/first_fix_enabled")
+        if ff_enabled ~= nil then cfg.first_fix_enabled = ff_enabled end
         cfg.endpoint = read_schema_string(sc, "ai_fix/endpoint") or cfg.endpoint
         cfg.model = read_schema_string(sc, "ai_fix/model") or cfg.model
         local sc_scheme = normalize_scheme(read_schema_string(sc, "ai_fix/scheme"))
@@ -941,6 +946,8 @@ local function load_runtime_config(env, force)
     -- 3. Environment variable overrides
     local env_enabled = parse_bool_str(os.getenv("RIME_AI_FIX_ENABLED"))
     if env_enabled ~= nil then cfg.enabled = env_enabled end
+    local env_ff = parse_bool_str(os.getenv("RIME_AI_FIX_FIRST_FIX_ENABLED"))
+    if env_ff ~= nil then cfg.first_fix_enabled = env_ff end
     local env_ep = os.getenv("RIME_AI_FIX_ENDPOINT")
     if env_ep and #env_ep > 0 then cfg.endpoint = env_ep end
     local env_md = os.getenv("RIME_AI_FIX_MODEL")
@@ -1004,6 +1011,7 @@ local function load_runtime_config(env, force)
         local priv = read_json_file(user_dir .. "/ai_fix_private.json")
         if priv then
             if type(priv.enabled) == "boolean" then cfg.enabled = priv.enabled end
+            if type(priv.first_fix_enabled) == "boolean" then cfg.first_fix_enabled = priv.first_fix_enabled end
             if type(priv.endpoint) == "string" and #priv.endpoint > 0 then cfg.endpoint = priv.endpoint end
             if type(priv.model) == "string" and #priv.model > 0 then cfg.model = priv.model end
             local priv_scheme = normalize_scheme(priv.scheme)
@@ -3157,6 +3165,29 @@ local function handle_reconvert(env, cfg, context, comp, seg, input_str, seg_inp
     end
 end
 
+-- first_fix_enabled=false 时：首次单按 Control 跳过本地模型（omlx）纠偏，
+-- 按与 handle_fix 相同的方式建立会话（排除原首选与第一页候选），直接走 reconvert 换候选路径。
+-- 组词作用域校验、防误触状态机与候选置顶逻辑均不变。
+local function handle_first_reconvert(env, cfg, context, comp, seg, input_str, seg_input, cand)
+    local original_top, original_covers = get_original_top_candidate(seg, cand)
+    local session = {
+        input = input_str,
+        seg_start = seg.start,
+        seg_end = seg._end,
+        tap_count = 1,
+        rejected = {},
+        rejected_set = {},
+        original_top = original_top,
+        original_top_partial = not original_covers,
+    }
+    add_rejected_candidate(session, original_top, not original_covers)
+    collect_visible_candidates_to_rejected(session, seg)
+    if env then
+        env._control_session = session
+    end
+    handle_reconvert(env, cfg, context, comp, seg, input_str, seg_input, cand, session)
+end
+
 local function resolve_polish_source(seg, cand, input_str, prefer_active)
     local seg_start = seg.start
     local seg_end = seg._end
@@ -3562,6 +3593,13 @@ function M.func(key, env)
         return kAccepted
     end
 
+    -- 开关关闭（显式 false）时首次单按不请求本地模型，直接调用 reconvert_model；
+    -- 注意用 == false 判断而非 Lua truthiness，避免 nil（未配置）被误当作关闭。
+    if cfg.first_fix_enabled == false then
+        handle_first_reconvert(env, cfg, context, comp, seg, input_str, seg_input, cand)
+        return kAccepted
+    end
+
     handle_fix(env, cfg, context, comp, seg, input_str, seg_input, cand)
     return kAccepted
 end
@@ -3589,6 +3627,8 @@ M._request_omlx = request_omlx
 M._request_reconvert = request_reconvert
 M._request_reconvert_batch = request_reconvert_batch
 M._handle_reconvert = handle_reconvert
+M._handle_first_reconvert = handle_first_reconvert
+M._DEFAULT_FIRST_FIX_ENABLED = DEFAULT_FIRST_FIX_ENABLED
 M._collect_visible_candidates_to_rejected = collect_visible_candidates_to_rejected
 M._is_initials_like_input = is_initials_like_input
 M._normalize_reasoning_effort = normalize_reasoning_effort
