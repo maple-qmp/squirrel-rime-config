@@ -46,29 +46,49 @@ end
 local function make_key(repr, opts)
     opts = opts or {}
     local key = {
-        _repr = repr,
+        _base_repr = repr,
+        _raw_repr = opts.raw_repr,
         _release = opts.release == true,
         _ctrl = opts.ctrl == true,
         _alt = opts.alt == true,
         _super = opts.super == true,
         _shift = opts.shift == true,
-        keycode = opts.keycode,
+        _lock = opts.lock == true,
+        keycode = nil,
     }
-    if key.keycode == nil and #repr == 1 then
+    if opts.keycode == false then
+        key.keycode = nil
+    elseif opts.keycode ~= nil then
+        key.keycode = opts.keycode
+    elseif #repr == 1 then
         key.keycode = repr:byte(1)
-    elseif key.keycode == nil and repr == "colon" then
+    elseif repr == "colon" then
         key.keycode = string.byte(":")
-    elseif key.keycode == nil and repr == "slash" then
+    elseif repr == "slash" then
         key.keycode = string.byte("/")
-    elseif key.keycode == nil and repr == "period" then
+    elseif repr == "period" then
         key.keycode = string.byte(".")
-    elseif key.keycode == nil and repr == "semicolon" then
+    elseif repr == "semicolon" then
         key.keycode = string.byte(";")
-    elseif key.keycode == nil and repr == "space" then
+    elseif repr == "space" then
         key.keycode = string.byte(" ")
     end
     function key:release() return self._release end
-    function key:repr() return self._repr end
+    function key:repr()
+        if self._raw_repr ~= nil then
+            return self._raw_repr
+        end
+        -- Mirror librime 1.16.0 KeyEvent::repr() modifier order
+        local parts = {}
+        if self._shift then parts[#parts + 1] = "Shift" end
+        if self._lock then parts[#parts + 1] = "Lock" end
+        if self._ctrl then parts[#parts + 1] = "Control" end
+        if self._alt then parts[#parts + 1] = "Alt" end
+        if self._super then parts[#parts + 1] = "Super" end
+        if self._release then parts[#parts + 1] = "Release" end
+        parts[#parts + 1] = self._base_repr
+        return table.concat(parts, "+")
+    end
     function key:ctrl() return self._ctrl end
     function key:alt() return self._alt end
     function key:super() return self._super end
@@ -280,6 +300,7 @@ for _, case in ipairs({
     { label = "CN question '什么？'", text = "什么？" },
     { label = "CN exclaim '注意！'", text = "注意！" },
     { label = "CN semicolon '其一；'", text = "其一；" },
+    { label = "CN colon '注意：'", text = "注意：" },
     { label = "CN dunhao '苹果、'", text = "苹果、" },
     { label = "CN ellipsis '省略…'", text = "省略…" },
     { label = "CN dash '说明—'", text = "说明—" },
@@ -513,6 +534,72 @@ test("regression: semicolon returns kNoop (preserves en_lookup / ; prefix)", fun
     eq(h:press("semicolon"), kNoop, "return code")
     eq(h:emitted_joined(), "", "should not emit")
 end)
+
+-- 11. Real librime KeyEvent protocol compatibility & extra boundaries
+test("make_key formats Shift+colon like real librime", function()
+    eq(make_key("colon", { shift = true }):repr(), "Shift+colon", "Shift+colon repr")
+    eq(make_key("colon", { shift = true, lock = true }):repr(), "Shift+Lock+colon", "Shift+Lock+colon repr")
+    eq(make_key("colon", { shift = true, ctrl = true }):repr(), "Shift+Control+colon", "Shift+Control+colon repr")
+    eq(make_key("colon", { shift = true, release = true }):repr(), "Shift+Release+colon", "Shift+Release+colon repr")
+    eq(make_key("semicolon", { shift = true }):repr(), "Shift+semicolon", "Shift+semicolon repr")
+end)
+
+test("Shift+Lock+colon (CapsLock) on empty buffer commits ':'", function()
+    local h = make_harness()
+    local res = h:press("colon", { shift = true, lock = true })
+    eq(res, kAccepted, "return code")
+    eq(h:emitted_joined(), ":", "emitted text")
+end)
+
+test("Shift+Lock+colon (CapsLock) after Chinese commits '：'", function()
+    local h = make_with_context("注意")
+    local res = h:press("colon", { shift = true, lock = true })
+    eq(res, kAccepted, "return code")
+    eq(h:emitted_joined(), "：", "emitted text")
+end)
+
+test("Shift+Lock+colon (CapsLock) composing Chinese commits preview + '：'", function()
+    local h = make_harness()
+    h:set_composing("注意")
+    local res = h:press("colon", { shift = true, lock = true })
+    eq(res, kAccepted, "return code")
+    eq(table.concat(h.context_committed, ""), "注意", "committed preview")
+    eq(h:emitted_joined(), "：", "emitted colon")
+end)
+
+test("keycode=nil fallback matches repr 'colon'", function()
+    local h = make_with_context("注意")
+    local res = h:press("colon", { shift = false, keycode = false })
+    eq(res, kAccepted, "return code")
+    eq(h:emitted_joined(), "：", "emitted text")
+end)
+
+test("keycode=nil fallback matches repr 'Shift+colon'", function()
+    local h = make_harness()
+    local res = h:press("colon", { shift = true, keycode = false })
+    eq(res, kAccepted, "return code")
+    eq(h:emitted_joined(), ":", "emitted text")
+end)
+
+test("Shift+semicolon (keycode=59) does NOT trigger smart colon", function()
+    local h = make_with_context("注意")
+    local res = h:press("semicolon", { shift = true, keycode = 59 })
+    eq(res, kNoop, "return code")
+    eq(h:emitted_joined(), "", "should not emit")
+end)
+
+for _, case in ipairs({
+    { label = "emoji '😀'", text = "😀" },
+    { label = "Japanese hiragana 'あ'", text = "あ" },
+    { label = "accented Latin 'é'", text = "é" },
+}) do
+    test("after non-ASCII non-CJK " .. case.label .. " colon commits ':'", function()
+        local h = make_with_context(case.text)
+        local res = h:press("colon", { shift = true })
+        eq(res, kAccepted, "return code")
+        eq(h:emitted_joined(), ":", "emitted text")
+    end)
+end
 
 print(string.format("\nSummary: %d passed, %d failed", passed, failed))
 if failed > 0 then

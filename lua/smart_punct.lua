@@ -97,16 +97,7 @@ local SPECIAL_SLASH_TAGS = {
     "underscore",
 }
 
-local SPECIAL_COLON_TAGS = {
-    "url",
-    "calculator",
-    "email",
-    "punct",
-    "radical_lookup",
-    "unicode",
-    "number",
-    "gregorian_to_lunar",
-    "underscore",
+local SPECIAL_COLON_EXTRA_TAGS = {
     "en_lookup",
 }
 
@@ -373,6 +364,16 @@ local function is_cn_colon_trigger(ch)
     return is_cn_dunhao_trigger(ch) or CN_COLON_EXTRA_PUNCT[ch] == true
 end
 
+local function is_colon_key(key, repr)
+    if key:release() or key:ctrl() or key:alt() or key:super() then
+        return false
+    end
+    if key.keycode == 58 then
+        return true
+    end
+    return repr == "colon" or repr == "Shift+colon"
+end
+
 local SLASH_CMD_BOUNDARY_CHARS = {
     [" "] = true,
     ["\t"] = true,
@@ -454,7 +455,8 @@ local function has_special_slash_tag(context)
 end
 
 local function has_special_colon_tag(context)
-    return has_any_tag(context, SPECIAL_COLON_TAGS)
+    return has_any_tag(context, SPECIAL_SLASH_TAGS)
+        or has_any_tag(context, SPECIAL_COLON_EXTRA_TAGS)
 end
 
 local function clear_flip_flags(env)
@@ -506,8 +508,7 @@ function M.func(key, env)
             end
             sync_from_history(env, context)
             return kAccepted
-        elseif repr == "colon"
-            and not (key:ctrl() or key:alt() or key:super())
+        elseif is_colon_key(key, repr)
             and not (context:get_option("ascii_mode") or context:get_option("ascii_punct") or context:get_option("full_shape"))
             and not has_special_colon_tag(context)
         then
@@ -649,7 +650,7 @@ function M.func(key, env)
         return kRejected
     end
 
-    if repr == "colon" then
+    if is_colon_key(key, repr) then
         clear_flip_flags(env)
         local last_ch = env.recent_chars[#env.recent_chars]
         if is_cn_colon_trigger(last_ch) then
