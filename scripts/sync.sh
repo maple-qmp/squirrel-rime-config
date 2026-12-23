@@ -35,6 +35,7 @@ REPO_META_FILES=(
   "README.md"
   "scripts/sync.sh"
   "tests/smart_punct_test.lua"
+  "tests/ai_fix_processor_test.lua"
 )
 
 # 上游 rime-ice 本地 .git/info/exclude 需要登记的条目（*.custom.yaml 与 *private* 已在上游 .gitignore 中）
