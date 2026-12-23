@@ -1,7 +1,7 @@
 -- 方案 2A：按需本地 AI 渐进式纠偏与 5 风格润色处理器（omlx + NexIME M1 + OpenAI 兼容 8080 换候选/润色）
 -- 纠偏与换候选：左/右 Control 纯单按松开（带防误触组合键与长按阈值保护，仅在 abc 中文组词态触发）
 --   - 第 1 次单按：调用本机 omlx + NexIME M1 快速纠偏（✦AI）；可用 first_fix_enabled=false 关闭本地模型，
---     关闭后第 1 次单按直接走 reconvert_model 换候选路径
+--     关闭后第 1 次单按直接走 reconvert_model 换候选路径（若同时设 reconvert_enabled=false，则换候选整体禁用）
 --   - 同段第 2+ 次单按：调用 127.0.0.1:8080，携带 REJECTED_CONVERSIONS_JSON 黑名单一次批量返回 1-5 个转换结果（✦AI·换，最多 5 个、不强凑；不足 5 个即视为枚举完毕，后续不再请求）
 -- 5 风格润色：Control+Return（主）或 Option+Return / Alt+Return（备用），单轮 <<<ALT>>> 返回 5 种风格候选
 -- 仅请求本机回环地址（127.0.0.1 / localhost / [::1]），不落盘输入明文，异常或超时静默降级。
@@ -3167,8 +3167,12 @@ end
 
 -- first_fix_enabled=false 时：首次单按 Control 跳过本地模型（omlx）纠偏，
 -- 按与 handle_fix 相同的方式建立会话（排除原首选与第一页候选），直接走 reconvert 换候选路径。
+-- 若同时 reconvert_enabled=false，换候选整体禁用：不创建/覆盖会话，直接返回 nil, "reconvert disabled"。
 -- 组词作用域校验、防误触状态机与候选置顶逻辑均不变。
 local function handle_first_reconvert(env, cfg, context, comp, seg, input_str, seg_input, cand)
+    if not cfg or cfg.reconvert_enabled == false then
+        return nil, "reconvert disabled"
+    end
     local original_top, original_covers = get_original_top_candidate(seg, cand)
     local session = {
         input = input_str,
@@ -3185,7 +3189,7 @@ local function handle_first_reconvert(env, cfg, context, comp, seg, input_str, s
     if env then
         env._control_session = session
     end
-    handle_reconvert(env, cfg, context, comp, seg, input_str, seg_input, cand, session)
+    return handle_reconvert(env, cfg, context, comp, seg, input_str, seg_input, cand, session)
 end
 
 local function resolve_polish_source(seg, cand, input_str, prefer_active)
@@ -3593,9 +3597,14 @@ function M.func(key, env)
         return kAccepted
     end
 
-    -- 开关关闭（显式 false）时首次单按不请求本地模型，直接调用 reconvert_model；
+    -- 开关关闭（显式 false）时首次单按不请求本地模型：
+    -- 若 reconvert_enabled 也为 false，换候选整体禁用（不建立/覆盖会话、不触发任何模型请求）；
+    -- 否则直接调用 reconvert_model。
     -- 注意用 == false 判断而非 Lua truthiness，避免 nil（未配置）被误当作关闭。
     if cfg.first_fix_enabled == false then
+        if cfg.reconvert_enabled == false then
+            return kNoop
+        end
         handle_first_reconvert(env, cfg, context, comp, seg, input_str, seg_input, cand)
         return kAccepted
     end

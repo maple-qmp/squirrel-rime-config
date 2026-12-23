@@ -74,7 +74,8 @@ patch:
     max_tokens: 32
     control_hold_max_ms: 500
     # 首次单按 Control 是否调用本地 omlx 模型纠偏：默认 true 保持既有行为（第 1 次单按 ✦AI 纠偏）；
-    # 设为 false 时第 1 次单按跳过本地模型，直接调用 reconvert_model 换候选（组词校验与防误触状态机不变）
+    # 设为 false 时第 1 次单按跳过本地模型，直接调用 reconvert_model 换候选（组词校验与防误触状态机不变）；
+    # 若 reconvert_enabled 同时为 false，则换候选整体禁用、不触发任何模型请求
     first_fix_enabled: true
     # 第 2+ 次单按 Control 升级调用本机 8080 一次批量返回 1-5 个转换结果（最多 5 个、不强凑，<<<ALT>>> 分隔；REJECTED_CONVERSIONS_JSON 黑名单排除已展示整批，语义通顺优先；返回不足 5 个即视为枚举完毕、后续不再请求，无其他合理候选时返回 UNIMETYPE_NO_ALTERNATIVE，均提示 ✦AI·无更多）
     reconvert_enabled: true
